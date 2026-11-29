@@ -18,6 +18,7 @@ from core.archive import (
 )
 from core.cookies import get_effective_twitch_cookie_file
 from core.ytdl_format import (
+    apply_resilient_ytdl_defaults,
     get_ydl_format,
 )
 from ui.theme import console
@@ -100,7 +101,7 @@ def process_twitch_item(
                     s_skip += 1
                     continue
                 console.print(f"[dim]--- Twitch Item [{idx}/{len(entries)}] ---[/dim]")
-                t_opts = dict(sub_opts)
+                t_opts = apply_resilient_ytdl_defaults(dict(sub_opts))
                 with yt_dlp.YoutubeDL(t_opts) as t_ydl:
                     t_ydl.process_ie_result(entry, download=True)
                     add_to_archive(archive_path, str(e_id), "twitch")
@@ -110,6 +111,7 @@ def process_twitch_item(
                     time.sleep(delay)
             return RESULT_DOWNLOADED if s_dl > 0 else (RESULT_SKIPPED if s_skip > 0 and s_fail == 0 else RESULT_FAILED)
         else:
+            apply_resilient_ytdl_defaults(sub_opts)
             with yt_dlp.YoutubeDL(sub_opts) as sub_ydl:
                 ret = sub_ydl.download([canonical_url])
                 if ret == 0 or (item_id and check_disk_presence(output_dir, item_id)):

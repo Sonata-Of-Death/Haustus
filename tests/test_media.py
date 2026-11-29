@@ -68,7 +68,7 @@ class TestMetadataAndTitlePreservation(unittest.TestCase):
             album="Masterpiece Collection",
             date="2024-03-15",
             cover_url=cover_path,
-            comment="Downloaded via Antigravity Universal Downloader"
+            comment="Downloaded via Haustus"
         )
 
         id3 = ID3(mp3_path)
@@ -124,3 +124,85 @@ class TestMetadataAndTitlePreservation(unittest.TestCase):
                         ui_theme.clear_terminal()
                         mock_clear.assert_called_once()
                         mock_write.assert_called_with("\033[3J\033[2J\033[H")
+
+    def test_tag_audio_file_wav_with_cover_art(self):
+        import wave
+
+        from mutagen.wave import WAVE
+
+        from core.media import MediaMaestro
+
+        wav_path = os.path.join(self.tmp_dir.name, "sample.wav")
+        cover_path = os.path.join(self.tmp_dir.name, "cover.jpg")
+        with wave.open(wav_path, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(8000)
+            wf.writeframes(b"\x00\x00" * 80)
+        with open(cover_path, "wb") as img:
+            img.write(b"\xff\xd8\xff\xe0wav_cover_bytes")
+
+        with mock.patch.object(MediaMaestro, "_detect_hardware_encoder", return_value="software"):
+            maestro = MediaMaestro(ffmpeg_bin="ffmpeg")
+        ok = maestro.tag_audio_file(
+            wav_path,
+            title="WAV Test Title",
+            artist="WAV Artist",
+            album="WAV Album",
+            cover_image_path=cover_path,
+            lyrics="Test transcription",
+        )
+        self.assertTrue(ok)
+
+        tagged = WAVE(wav_path)
+        self.assertIsNotNone(tagged.tags)
+        self.assertEqual(str(tagged.tags["TIT2"]), "WAV Test Title")
+        self.assertEqual(str(tagged.tags["TPE1"]), "WAV Artist")
+        self.assertEqual(str(tagged.tags["TALB"]), "WAV Album")
+        apics = tagged.tags.getall("APIC")
+        self.assertEqual(len(apics), 1)
+        self.assertEqual(apics[0].data, b"\xff\xd8\xff\xe0wav_cover_bytes")
+
+    def test_tag_audio_file_opus_with_cover_art(self):
+        import base64
+
+        from mutagen.flac import Picture
+
+        from core.media import MediaMaestro
+
+        opus_path = os.path.join(self.tmp_dir.name, "sample.opus")
+        cover_path = os.path.join(self.tmp_dir.name, "cover.png")
+        with open(opus_path, "wb") as f:
+            f.write(b"OggS")
+        with open(cover_path, "wb") as img:
+            img.write(b"\x89PNG\r\n\x1a\nopus_cover_bytes")
+
+        fake_tags: dict[str, object] = {}
+
+        class _FakeOggOpus(dict):
+            def save(self):
+                fake_tags.update(self)
+
+        with mock.patch.object(MediaMaestro, "_detect_hardware_encoder", return_value="software"):
+            maestro = MediaMaestro(ffmpeg_bin="ffmpeg")
+
+        with mock.patch("core.media.OggOpus", return_value=_FakeOggOpus()):
+            ok = maestro.tag_audio_file(
+                opus_path,
+                title="Opus Test Title",
+                artist="Opus Artist",
+                album="Opus Album",
+                cover_image_path=cover_path,
+            )
+
+        self.assertTrue(ok)
+        self.assertEqual(fake_tags.get("title"), "Opus Test Title")
+        self.assertEqual(fake_tags.get("artist"), "Opus Artist")
+        self.assertEqual(fake_tags.get("album"), "Opus Album")
+        blocks = fake_tags.get("metadata_block_picture")
+        self.assertIsInstance(blocks, list)
+        self.assertEqual(len(blocks), 1)
+        pic = Picture(base64.b64decode(blocks[0]))
+        self.assertEqual(pic.mime, "image/png")
+        self.assertEqual(pic.type, 3)
+        self.assertEqual(pic.data, b"\x89PNG\r\n\x1a\nopus_cover_bytes")

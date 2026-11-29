@@ -23,6 +23,7 @@ from core.cookies import (
     verify_soundcloud_session,
 )
 from core.ytdl_format import (
+    apply_resilient_ytdl_defaults,
     get_ydl_format,
 )
 from platforms.base import (
@@ -96,7 +97,7 @@ def process_soundcloud_item(
                     s_skip += 1
                     continue
                 console.print(f"[dim]--- SoundCloud Track [{idx}/{len(entries)}] ---[/dim]")
-                t_opts = dict(sub_opts)
+                t_opts = apply_resilient_ytdl_defaults(dict(sub_opts))
                 with yt_dlp.YoutubeDL(t_opts) as t_ydl:
                     t_ydl.process_ie_result(entry, download=True)
                     add_to_archive(archive_path, str(e_id), "soundcloud")
@@ -109,6 +110,7 @@ def process_soundcloud_item(
             return RESULT_DOWNLOADED if s_dl > 0 else (RESULT_SKIPPED if s_skip > 0 and s_fail == 0 else RESULT_FAILED)
         else:
             console.print(f"[bold yellow]  [AUDIO] Downloading SoundCloud track ({audio_format.upper()} @ {audio_quality}k)...[/bold yellow]")
+            apply_resilient_ytdl_defaults(sub_opts)
             with yt_dlp.YoutubeDL(sub_opts) as sub_ydl:
                 ret = sub_ydl.download([url])
                 if ret == 0 or (track_id and check_disk_presence(output_dir, track_id, mode="audio")):

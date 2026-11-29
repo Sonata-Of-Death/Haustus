@@ -21,6 +21,7 @@ from core.archive import (
 )
 from core.cookies import get_effective_pinterest_cookie_file
 from core.ytdl_format import (
+    apply_resilient_ytdl_defaults,
     get_ydl_format,
 )
 from ui.theme import console
@@ -159,6 +160,7 @@ def process_pinterest_pin(
                 q_label = f"({video_quality}p)" if video_quality and video_quality != "best" else "(best available)"
                 console.print(f"[bold green]  [VIDEO] Downloading Pinterest video {q_label}...[/bold green]")
 
+            apply_resilient_ytdl_defaults(sub_opts)
             with yt_dlp.YoutubeDL(sub_opts) as sub_ydl:
                 ret = sub_ydl.download([canonical_url])
                 if ret == 0 or (pin_id and check_disk_presence(output_dir, pin_id)):

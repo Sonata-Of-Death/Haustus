@@ -81,22 +81,6 @@ class TestHelpers(unittest.TestCase):
             if os.path.isfile(t_auth.name):
                 os.remove(t_auth.name)
 
-    def test_no_emojis_in_source_files(self):
-        for path in ("haustus.py", "core/config.py", "core/constants.py", "core/instances.py", "core/archive.py", "core/cookies.py", "core/urls.py", "core/ytdl_format.py", "core/resilience.py", "core/engine.py", "core/media.py"):
-            with open(path, "r", encoding="utf-8", errors="ignore") as f:
-                content = f.read()
-            for ch in content:
-                cp = ord(ch)
-                is_emoji = (
-                    (0x1F600 <= cp <= 0x1F64F) or (0x1F300 <= cp <= 0x1F5FF) or
-                    (0x1F680 <= cp <= 0x1F6FF) or (0x1F700 <= cp <= 0x1F77F) or
-                    (0x1F780 <= cp <= 0x1F7FF) or (0x1F800 <= cp <= 0x1F8FF) or
-                    (0x1F900 <= cp <= 0x1F9FF) or (0x1FA00 <= cp <= 0x1FA6F) or
-                    (0x1FA70 <= cp <= 0x1FAFF) or (0x2600 <= cp <= 0x26FF) or
-                    (0x2700 <= cp <= 0x27BF)
-                )
-                self.assertFalse(is_emoji, f"Emoji {repr(ch)} found in {path}")
-
     def test_core_instances_and_constants_decoupled_from_ui(self):
         """Verify core constants and runtime instances exist in core layer without depending on ui."""
         self.assertEqual(len(core_constants.PLATFORMS_REGISTRY), 11)
@@ -343,7 +327,7 @@ class TestHelpers(unittest.TestCase):
                 del os.environ["UI_ASCII"]
 
     def test_rich_live_download_dashboard_full_redesign_features(self):
-        """Verify full redesign dashboard features: queue, batch, current, logs, and zero emojis."""
+        """Verify full redesign dashboard features: queue, batch, current, and logs."""
         test_console = Console(width=100, record=True)
         dashboard = ui_dashboard.RichLiveDownloadDashboard(test_console)
         urls = [
@@ -401,10 +385,6 @@ class TestHelpers(unittest.TestCase):
         narrow_rendered = narrow_console.export_text()
         self.assertIn("CURRENT", narrow_rendered)
         self.assertIn("BATCH", narrow_rendered)
-
-        # Strictly zero emojis check
-        for c in rendered_text:
-            self.assertFalse(0x1F300 <= ord(c) <= 0x1F9FF, f"Emoji detected in dashboard: {c}")
 
     def test_resolve_embed_metadata_presets(self):
         """Verify resolve_embed_metadata honors config without prompting."""

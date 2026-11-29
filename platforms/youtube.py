@@ -20,6 +20,7 @@ from core.archive import (
 )
 from core.instances import config_mgr
 from core.ytdl_format import (
+    apply_resilient_ytdl_defaults,
     get_ydl_format,
 )
 from platforms.base import (
@@ -27,6 +28,77 @@ from platforms.base import (
 )
 from ui.components import ask_input, interactive_select
 from ui.theme import console
+
+
+class _SilentYdlLogger:
+    """Suppress raw yt-dlp console errors while recording the latest failure message."""
+
+    def __init__(self):
+        self.last_error = ""
+
+    def debug(self, msg: str):
+        pass
+
+    def info(self, msg: str):
+        pass
+
+    def warning(self, msg: str):
+        pass
+
+    def error(self, msg: str):
+        if msg:
+            self.last_error = str(msg).strip()
+
+
+def _download_youtube_with_anon_fallback(target_url: str, sub_opts: dict, retry_label: str) -> int:
+    """Download a YouTube item and retry anonymously if an authenticated session fails."""
+    has_cookies = bool(sub_opts.get("cookiejar") or sub_opts.get("cookiefile"))
+    ret = 1
+    apply_resilient_ytdl_defaults(sub_opts)
+    try:
+        with yt_dlp.YoutubeDL(sub_opts) as sub_ydl:
+            ret = sub_ydl.download([target_url])
+    except yt_dlp.utils.DownloadError:
+        ret = 1
+
+    if ret != 0 and has_cookies:
+        console.print(f"[yellow]  [!] {retry_label} (HTTP 403 or session error). Retrying anonymously...[/yellow]")
+        anon_opts = dict(sub_opts)
+        anon_opts.pop("cookiejar", None)
+        anon_opts.pop("cookiefile", None)
+        apply_resilient_ytdl_defaults(anon_opts)
+        try:
+            with yt_dlp.YoutubeDL(anon_opts) as anon_ydl:
+                ret = anon_ydl.download([target_url])
+        except yt_dlp.utils.DownloadError:
+            ret = 1
+    return ret
+
+
+def _maybe_tag_youtube_audio(
+    target_dir: str,
+    item_id: str | None,
+    mode: str,
+    embed_meta: bool,
+    title: str,
+    artist: str,
+    album: str,
+    date: str | None,
+    cover_url: str | None,
+) -> None:
+    """Embed audio metadata and cover art after a successful audio download."""
+    if mode != "audio" or not embed_meta or not item_id:
+        return
+    media_f = find_downloaded_media_file(target_dir, item_id)
+    if media_f:
+        tag_audio_metadata(
+            media_f,
+            title=title,
+            artist=artist,
+            album=album,
+            date=date,
+            cover_url=cover_url,
+        )
 
 
 def process_youtube_url(
@@ -123,40 +195,31 @@ def process_youtube_url(
                 if embed_meta:
                     sub_opts["writethumbnail"] = True
 
-                with yt_dlp.YoutubeDL(sub_opts) as sub_ydl:
-                    ret = sub_ydl.download([entry_url])
-                    if ret != 0 and sub_opts.get("cookiejar"):
-                        console.print("[yellow]  [!] Item failed with cookies (HTTP 403 or session error). Retrying anonymously...[/yellow]")
-                        anon_opts = dict(sub_opts)
-                        anon_opts.pop("cookiejar", None)
-                        anon_opts.pop("cookiefile", None)
-                        with yt_dlp.YoutubeDL(anon_opts) as anon_ydl:
-                            ret = anon_ydl.download([entry_url])
-                    if ret == 0 and (not entry_id or check_disk_presence(playlist_dir, entry_id)):
-                        if mode == "audio" and embed_meta:
-                            media_f = find_downloaded_media_file(playlist_dir, entry_id)
-                            if media_f:
-                                tag_audio_metadata(
-                                    media_f,
-                                    title=entry.get("title") or entry_title,
-                                    artist=entry.get("uploader") or entry.get("channel") or uploader,
-                                    album=playlist_title,
-                                    date=entry.get("upload_date"),
-                                    cover_url=entry.get("thumbnail")
-                                )
-                        if entry_id:
-                            add_to_archive(pl_archive_path, entry_id, "youtube")
-                            add_to_archive(archive_path, entry_id, "youtube")
-                            pl_archive_set.add(f"youtube {entry_id}")
-                            archive_set.add(f"youtube {entry_id}")
-                        pl_dl += 1
-                        if dashboard:
-                            dashboard.finish_item(p_idx, status="DONE", done=pl_dl, skip=pl_skip, fail=pl_fail)
-                    else:
-                        pl_fail += 1
-                        if dashboard:
-                            dashboard.finish_item(p_idx, status="FAIL", done=pl_dl, skip=pl_skip, fail=pl_fail)
-                        pl_fail += 1
+                ret = _download_youtube_with_anon_fallback(entry_url, sub_opts, "Item cookie session rejected")
+                if ret == 0 and (not entry_id or check_disk_presence(playlist_dir, entry_id)):
+                    _maybe_tag_youtube_audio(
+                        playlist_dir,
+                        entry_id,
+                        mode,
+                        embed_meta,
+                        title=entry.get("title") or entry_title,
+                        artist=entry.get("uploader") or entry.get("channel") or uploader,
+                        album=playlist_title,
+                        date=entry.get("upload_date"),
+                        cover_url=entry.get("thumbnail"),
+                    )
+                    if entry_id:
+                        add_to_archive(pl_archive_path, entry_id, "youtube")
+                        add_to_archive(archive_path, entry_id, "youtube")
+                        pl_archive_set.add(f"youtube {entry_id}")
+                        archive_set.add(f"youtube {entry_id}")
+                    pl_dl += 1
+                    if dashboard:
+                        dashboard.finish_item(p_idx, status="DONE", done=pl_dl, skip=pl_skip, fail=pl_fail)
+                else:
+                    pl_fail += 1
+                    if dashboard:
+                        dashboard.finish_item(p_idx, status="FAIL", done=pl_dl, skip=pl_skip, fail=pl_fail)
 
                 if delay > 0:
                     time.sleep(delay)
@@ -196,38 +259,24 @@ def process_youtube_url(
                 q_label = f"({video_quality}p with merged audio)" if video_quality and video_quality != "best" else "(Full HD/Best with merged audio)"
                 console.print(f"[bold green]  [VIDEO] Downloading YouTube video {q_label}: {clean_title}[/bold green]")
 
-            with yt_dlp.YoutubeDL(sub_opts) as sub_ydl:
-                ret = sub_ydl.download([url])
-                if ret == 0 and check_disk_presence(output_dir, video_id):
-                    if mode == "audio" and embed_meta:
-                        media_f = find_downloaded_media_file(output_dir, video_id)
-                        if media_f:
-                            tag_audio_metadata(
-                                media_f,
-                                title=info.get("title") or clean_title,
-                                artist=info.get("uploader") or info.get("channel") or uploader,
-                                album=info.get("album") or info.get("playlist_title") or f"{uploader} - YouTube",
-                                date=info.get("upload_date"),
-                                cover_url=info.get("thumbnail")
-                            )
-                    add_to_archive(archive_path, video_id, "youtube")
-                    archive_set.add(f"youtube {video_id}")
-                    return (RESULT_DOWNLOADED, 1, 0, 0)
+            ret = _download_youtube_with_anon_fallback(url, sub_opts, "YouTube cookie session rejected")
+            if ret == 0 and check_disk_presence(output_dir, video_id):
+                _maybe_tag_youtube_audio(
+                    output_dir,
+                    video_id,
+                    mode,
+                    embed_meta,
+                    title=info.get("title") or clean_title,
+                    artist=info.get("uploader") or info.get("channel") or uploader,
+                    album=info.get("album") or info.get("playlist_title") or f"{uploader} - YouTube",
+                    date=info.get("upload_date"),
+                    cover_url=info.get("thumbnail"),
+                )
+                add_to_archive(archive_path, video_id, "youtube")
+                archive_set.add(f"youtube {video_id}")
+                return (RESULT_DOWNLOADED, 1, 0, 0)
 
-                # Retry without cookies if authenticated session encounters HTTP 403 or stream error.
-                if ret != 0 and sub_opts.get("cookiejar"):
-                    console.print("[yellow]  [!] YouTube download failed with cookies (HTTP 403 or session error). Retrying anonymously...[/yellow]")
-                    anon_opts = dict(sub_opts)
-                    anon_opts.pop("cookiejar", None)
-                    anon_opts.pop("cookiefile", None)
-                    with yt_dlp.YoutubeDL(anon_opts) as anon_ydl:
-                        ret_anon = anon_ydl.download([url])
-                        if ret_anon == 0 and check_disk_presence(output_dir, video_id):
-                            add_to_archive(archive_path, video_id, "youtube")
-                            archive_set.add(f"youtube {video_id}")
-                            return (RESULT_DOWNLOADED, 1, 0, 0)
-
-                return (RESULT_FAILED, 0, 0, 1)
+            return (RESULT_FAILED, 0, 0, 1)
 
     except Exception as e:
         console.print(f"[bold red]  [-] Error downloading YouTube media:[/bold red] {e}")
@@ -244,6 +293,7 @@ def fetch_youtube_user_playlists(cookie_file: str = None) -> list[dict]:
     if not effective_cookie or not os.path.isfile(effective_cookie):
         return playlists
 
+    silent_logger = _SilentYdlLogger()
     try:
         console.print("[dim][*] Fetching user playlists from YouTube account...[/dim]")
         ydl_opts = {
@@ -251,7 +301,9 @@ def fetch_youtube_user_playlists(cookie_file: str = None) -> list[dict]:
             "quiet": True,
             "no_warnings": True,
             "cookiefile": effective_cookie,
+            "logger": silent_logger,
         }
+        apply_resilient_ytdl_defaults(ydl_opts)
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info("https://www.youtube.com/feed/playlists", download=False)
             if info:
@@ -269,8 +321,14 @@ def fetch_youtube_user_playlists(cookie_file: str = None) -> list[dict]:
                             "desc": desc,
                             "url": pl_url
                         })
-    except Exception:
-        pass
+            elif silent_logger.last_error:
+                console.print("[yellow][!] Could not fetch YouTube account playlists (cookies lack feed access or expired). Showing default queues.[/yellow]")
+    except Exception as exc:
+        err_msg = f"{exc} {silent_logger.last_error}".lower()
+        if "401" in err_msg or "unauthorized" in err_msg:
+            console.print("[yellow][!] Could not fetch YouTube account playlists (HTTP 401 Unauthorized — re-import fresh browser cookies for feed access). Showing default queues.[/yellow]")
+        else:
+            console.print("[yellow][!] Could not fetch YouTube account playlists right now. Showing default queues.[/yellow]")
 
     return playlists
 

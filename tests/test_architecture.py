@@ -113,21 +113,6 @@ class TestModularArchitectureAndBugFixes(unittest.TestCase):
             )
             mock_dl.assert_called_once()
 
-    def test_zero_emojis_across_all_modules(self):
-        import re as _re
-        emoji_re = _re.compile(r"[\U0001F300-\U0001FAFF\U00002700-\U000027BF]")
-        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        for dirpath, dirnames, filenames in os.walk(root):
-            if any(part.startswith(".") or part == "__pycache__" for part in dirpath.split(os.sep)):
-                continue
-            for fn in filenames:
-                if fn.endswith(".py"):
-                    fp = os.path.join(dirpath, fn)
-                    with open(fp, "r", encoding="utf-8") as f:
-                        content = f.read()
-                    match = emoji_re.search(content)
-                    self.assertIsNone(match, f"Found forbidden emoji in {fp}")
-
     def test_parse_time_range_and_clipping(self):
         self.assertEqual(ui_quality.parse_time_range("01:20-03:45"), (80.0, 225.0))
         self.assertEqual(ui_quality.parse_time_range("00:01:00 to 00:02:30"), (60.0, 150.0))

@@ -59,29 +59,59 @@ def get_archive_set(archive_path: str) -> set:
     except (IOError, OSError):
         return set()
 
-def remove_from_failed_urls(output_dir: str, url_or_item_id: str) -> None:
-    """Remove item from failed URLs file."""
-    if not output_dir or not url_or_item_id:
-        return
-
-    clean_target = str(url_or_item_id).strip()
-    plat, iid = extract_url_item_id(clean_target)
-    match_tokens = {clean_target}
-    if iid:
-        match_tokens.add(iid)
-
+def _candidate_failed_url_dirs(output_dir: str) -> set[str]:
+    """Return candidate directories that may hold a failed_urls.txt ledger."""
     candidate_dirs = [output_dir]
     parent_dir = os.path.dirname(os.path.abspath(output_dir))
     if parent_dir and os.path.isdir(parent_dir):
         candidate_dirs.append(parent_dir)
-    for sub in (DEFAULT_INSTAGRAM_SAVED_DIR, DEFAULT_INSTAGRAM_REPOSTS_DIR,
-                DEFAULT_TIKTOK_SAVED_DIR, DEFAULT_TIKTOK_REPOSTS_DIR,
-                DEFAULT_X_SAVED_DIR, DEFAULT_X_REPOSTS_DIR):
+    for sub in (
+        DEFAULT_INSTAGRAM_SAVED_DIR,
+        DEFAULT_INSTAGRAM_REPOSTS_DIR,
+        DEFAULT_TIKTOK_SAVED_DIR,
+        DEFAULT_TIKTOK_REPOSTS_DIR,
+        DEFAULT_X_SAVED_DIR,
+        DEFAULT_X_REPOSTS_DIR,
+    ):
         s_path = os.path.join(output_dir, sub)
         if os.path.isdir(s_path):
             candidate_dirs.append(s_path)
+    return set(candidate_dirs)
 
-    for c_dir in set(candidate_dirs):
+
+def _line_matches_failed_tokens(line: str, match_tokens: set[str], iids: set[str]) -> bool:
+    """Check whether a line in failed_urls.txt matches any target token or item ID."""
+    _, l_id = extract_url_item_id(line)
+    if line in match_tokens:
+        return True
+    if l_id and l_id in iids:
+        return True
+    if any(iid in line for iid in iids):
+        return True
+    return any(tok in line for tok in match_tokens if len(tok) >= 5)
+
+
+def remove_many_from_failed_urls(output_dir: str, targets: list[str]) -> None:
+    """Remove all matching targets from failed_urls.txt files in a single pass."""
+    if not output_dir or not targets:
+        return
+
+    match_tokens: set[str] = set()
+    iids: set[str] = set()
+    for target in targets:
+        clean_target = str(target or "").strip()
+        if not clean_target:
+            continue
+        match_tokens.add(clean_target)
+        _, iid = extract_url_item_id(clean_target)
+        if iid:
+            match_tokens.add(iid)
+            iids.add(iid)
+
+    if not match_tokens:
+        return
+
+    for c_dir in _candidate_failed_url_dirs(output_dir):
         failed_path = os.path.join(c_dir, "failed_urls.txt")
         if not os.path.isfile(failed_path):
             continue
@@ -92,14 +122,7 @@ def remove_from_failed_urls(output_dir: str, url_or_item_id: str) -> None:
             remaining = []
             removed = False
             for line in lines:
-                l_plat, l_id = extract_url_item_id(line)
-                matched = (
-                    line in match_tokens or
-                    (iid and l_id == iid) or
-                    (iid and iid in line) or
-                    any(tok in line for tok in match_tokens if len(tok) >= 5)
-                )
-                if matched:
+                if _line_matches_failed_tokens(line, match_tokens, iids):
                     removed = True
                 else:
                     remaining.append(line)
@@ -115,6 +138,13 @@ def remove_from_failed_urls(output_dir: str, url_or_item_id: str) -> None:
                         pass
         except (IOError, OSError):
             pass
+
+
+def remove_from_failed_urls(output_dir: str, url_or_item_id: str) -> None:
+    """Remove item from failed URLs file."""
+    if not output_dir or not url_or_item_id:
+        return
+    remove_many_from_failed_urls(output_dir, [url_or_item_id])
 
 def add_to_archive(archive_path: str, item_id: str, platform: str = "media"):
     """Append an item ID to the archive file to prevent future re-downloads."""
@@ -134,12 +164,58 @@ AUDIO_EXTS = (".mp3", ".m4a", ".flac", ".wav", ".opus", ".ogg", ".aac")
 PHOTO_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".gif")
 ALL_MEDIA_EXTS = VIDEO_EXTS + AUDIO_EXTS + PHOTO_EXTS
 
+class DirectoryIndex:
+    """In-memory snapshot of an output directory for O(1)-scan batch disk presence checks."""
+
+    def __init__(self, output_dir: str):
+        self.output_dir = output_dir
+        self.files: list[tuple[str, str, int, float]] = []  # (name_lower, ext, size, mtime)
+        self.nonempty_dirs: list[str] = []  # name_lower
+        self.refresh()
+
+    def refresh(self) -> None:
+        self.files.clear()
+        self.nonempty_dirs.clear()
+        if not self.output_dir or not os.path.isdir(self.output_dir):
+            return
+        try:
+            with os.scandir(self.output_dir) as entries:
+                for entry in entries:
+                    name_lower = entry.name.lower()
+                    try:
+                        if entry.is_file():
+                            st = entry.stat()
+                            ext = os.path.splitext(name_lower)[1]
+                            self.files.append((name_lower, ext, st.st_size, st.st_mtime))
+                        elif entry.is_dir():
+                            with os.scandir(entry.path) as sub:
+                                if any(sub):
+                                    self.nonempty_dirs.append(name_lower)
+                    except OSError:
+                        continue
+        except OSError:
+            pass
+
+
+def _name_matches_item(name_lower: str, clean_item_id: str | None, clean_title: str | None) -> bool:
+    """Check whether a file/directory name matches the target item ID or title."""
+    if clean_item_id:
+        if clean_item_id in name_lower:
+            return True
+        if "_" in clean_item_id:
+            parts = [p.strip() for p in clean_item_id.split("_") if len(p.strip()) > 2]
+            if parts and all(p in name_lower for p in parts):
+                return True
+    return bool(clean_title and clean_title in name_lower)
+
+
 def check_disk_presence(
     output_dir: str,
     item_id: str = None,
     min_mtime: float = None,
     mode: str = None,
-    title: str = None
+    title: str = None,
+    dir_index: DirectoryIndex | None = None,
 ) -> bool:
     """Verify if downloaded media file exists on disk."""
     if not output_dir or not os.path.isdir(output_dir):
@@ -162,21 +238,24 @@ def check_disk_presence(
     clean_item_id = item_id.strip().lower() if item_id else None
     clean_title = sanitize_filename(title, max_len=50).strip().lower() if title else None
 
+    if dir_index is not None:
+        for name_lower, ext, sz, mtime in dir_index.files:
+            if _name_matches_item(name_lower, clean_item_id, clean_title):
+                if ext in valid_exts and sz > 0:
+                    return True
+            elif min_mtime and ext in valid_exts and sz > 0 and mtime >= min_mtime:
+                return True
+        if check_dirs:
+            for d_name in dir_index.nonempty_dirs:
+                if _name_matches_item(d_name, clean_item_id, clean_title):
+                    return True
+        return False
+
     try:
         with os.scandir(output_dir) as entries:
             for entry in entries:
                 entry_name_lower = entry.name.lower()
-                matches_id = False
-                if clean_item_id:
-                    if clean_item_id in entry_name_lower:
-                        matches_id = True
-                    elif "_" in clean_item_id:
-                        parts = [p.strip() for p in clean_item_id.split("_") if len(p.strip()) > 2]
-                        if parts and all(p in entry_name_lower for p in parts):
-                            matches_id = True
-                matches_title = clean_title and (clean_title in entry_name_lower)
-
-                if matches_id or matches_title:
+                if _name_matches_item(entry_name_lower, clean_item_id, clean_title):
                     if entry.is_file():
                         ext = os.path.splitext(entry_name_lower)[1]
                         if ext in valid_exts and entry.stat().st_size > 0:
@@ -292,7 +371,8 @@ def is_archived(
     output_dir: str = None,
     title: str = None,
     prompt_missing: bool = True,
-    mode: str = None
+    mode: str = None,
+    dir_index: DirectoryIndex | None = None,
 ) -> bool:
     """Check if item is recorded in history and exists on disk."""
     if not item_id or not archive_set:
@@ -318,13 +398,13 @@ def is_archived(
         return False
 
     if output_dir and os.path.isdir(output_dir):
-        exists_on_disk = check_disk_presence(output_dir, item_id, mode=mode, title=title)
+        exists_on_disk = check_disk_presence(output_dir, item_id, mode=mode, title=title, dir_index=dir_index)
         if exists_on_disk:
             return True
 
         # Check whether media exists in another format before treating as missing.
         if mode:
-            other_mode_present = check_disk_presence(output_dir, item_id, mode=None, title=title)
+            other_mode_present = check_disk_presence(output_dir, item_id, mode=None, title=title, dir_index=dir_index)
             if other_mode_present:
                 return False
 

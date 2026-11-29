@@ -8,12 +8,14 @@ from pathlib import Path
 
 import requests
 import yt_dlp
+from requests.adapters import HTTPAdapter
 
 from core.archive import (
     DEFAULT_OUTPUT_DIR,
     HISTORY_FILE,
     RESULT_DOWNLOADED,
     RESULT_SKIPPED,
+    DirectoryIndex,
     add_to_archive,
     check_disk_presence,
     extract_url_item_id,
@@ -21,6 +23,7 @@ from core.archive import (
     get_archive_set,
     is_archived,
     remove_from_failed_urls,
+    remove_many_from_failed_urls,
     reset_missing_decision_cache,
     resolve_archive_policy,
 )
@@ -39,6 +42,7 @@ from core.cookies import (
     load_cookie_jar,
 )
 from core.instances import config_mgr, media_maestro
+from core.resilience import SessionCheckpointLedger
 from core.urls import (
     is_facebook_url,
     is_instagram_url,
@@ -53,6 +57,7 @@ from core.urls import (
     is_youtube_url,
 )
 from core.ytdl_format import (
+    apply_resilient_ytdl_defaults,
     get_ydl_format,
 )
 from platforms.facebook import (
@@ -121,6 +126,7 @@ def download_urls(
     clip_range: str = None,
     subtitles: bool = False,
     initial_skipped: int = 0,
+    use_checkpoint: bool = True,
 ):
     """Batch download URLs across all platforms."""
     cleaned_urls = [u.strip() for u in urls if u.strip() and not u.strip().startswith("#")]
@@ -335,6 +341,9 @@ def download_urls(
         ydl_opts["cookiesfrombrowser"] = (browser.lower(),)
 
     session = requests.Session()
+    adapter = HTTPAdapter(pool_connections=10, pool_maxsize=10)
+    session.mount("http://", adapter)
+    session.mount("https://", adapter)
     if cj:
         session.cookies.update(cj)
     if proxy:
@@ -345,29 +354,42 @@ def download_urls(
     failed = 0
     failed_urls_list = []
 
+    apply_resilient_ytdl_defaults(ydl_opts)
     ydl = None
+    ydl_entered = False
+    ledger: SessionCheckpointLedger | None = None
+    checkpoint_file: str | None = None
+    was_cancelled = False
     try:
         ydl = yt_dlp.YoutubeDL(ydl_opts)
         if ydl.cookiejar:
             session.cookies.update(ydl.cookiejar)
     except Exception as e:
+        session.close()
         console.print(f"[bold red][-] Error initializing engine: {e}[/bold red]")
         return
 
     try:
         # Skip already-downloaded items upfront.
         if archive_path and archive_set and len(cleaned_urls) > 1:
+            dir_index = DirectoryIndex(abs_output_dir)
             pending_cleaned = []
             upfront_skipped = 0
+            upfront_cleanup_tokens: list[str] = []
             for u in cleaned_urls:
                 plat, iid = extract_url_item_id(u)
-                if iid and is_archived(archive_set, iid, plat or "media", output_dir=abs_output_dir, mode=mode, prompt_missing=False):
+                if iid and is_archived(
+                    archive_set, iid, plat or "media", output_dir=abs_output_dir,
+                    mode=mode, prompt_missing=False, dir_index=dir_index
+                ):
                     upfront_skipped += 1
                     skipped += 1
-                    remove_from_failed_urls(abs_output_dir, u)
-                    remove_from_failed_urls(abs_output_dir, iid)
+                    upfront_cleanup_tokens.append(u)
+                    upfront_cleanup_tokens.append(iid)
                 else:
                     pending_cleaned.append(u)
+            if upfront_cleanup_tokens:
+                remove_many_from_failed_urls(abs_output_dir, upfront_cleanup_tokens)
             if upfront_skipped > 0:
                 console.print(f"[bold blue][ARCHIVE] {upfront_skipped} items already in archive & verified on disk (skipped upfront).[/bold blue]")
                 cleaned_urls = pending_cleaned
@@ -383,11 +405,18 @@ def download_urls(
                     )
                     return (successful, skipped, failed)
 
+        if use_checkpoint and len(cleaned_urls) > 1 and os.path.isdir(abs_output_dir):
+            checkpoint_file = os.path.join(abs_output_dir, ".download_checkpoint.json")
+            ledger = SessionCheckpointLedger(checkpoint_file)
+            ledger.initialize_batch(cleaned_urls)
+
         dashboard.init_queue(cleaned_urls)
         dashboard.start()
+        ydl_entered = True
         with ydl:
             for index, url in enumerate(cleaned_urls, 1):
                 if check_cancel_requested():
+                    was_cancelled = True
                     break
 
                 plat, item_id = extract_url_item_id(url)
@@ -405,6 +434,8 @@ def download_urls(
                     remove_from_failed_urls(output_dir, url)
                     if item_id:
                         remove_from_failed_urls(output_dir, item_id)
+                    if ledger:
+                        ledger.mark_completed(item_id or url, url)
                     dashboard.finish_item(index, status="SKIP", log_msg=f"Skipped: already in archive ({display_name})", done=successful, skip=skipped, fail=failed)
                     continue
 
@@ -697,6 +728,8 @@ def download_urls(
                         add_to_archive(archive_path, item_id, plat or "media")
                         if archive_set is not None:
                             archive_set.add(f"{plat or 'media'} {item_id}")
+                    if ledger:
+                        ledger.mark_completed(item_id or url, url)
                     dashboard.finish_item(index, status=st, log_msg=msg, done=successful, skip=skipped, fail=failed)
                 elif skipped > prev_skipped and failed == prev_failed:
                     st = "SKIP"
@@ -704,20 +737,34 @@ def download_urls(
                     remove_from_failed_urls(output_dir, url)
                     if item_id:
                         remove_from_failed_urls(output_dir, item_id)
+                    if ledger:
+                        ledger.mark_completed(item_id or url, url)
                     dashboard.finish_item(index, status=st, log_msg=msg, done=successful, skip=skipped, fail=failed)
                 else:
                     if failed == prev_failed:
                         failed += 1
                     if url not in failed_urls_list:
                         failed_urls_list.append(url)
+                    if ledger:
+                        ledger.mark_failed(url, "download failed")
                     dashboard.finish_item(index, status="FAIL", log_msg=f"Failed: {display_name}", done=successful, skip=skipped, fail=failed)
 
                 if index < len(cleaned_urls) and delay > 0:
                     dashboard.add_log("[INFO]", f"Cooldown pause ({delay}s)...")
                     if interruptible_sleep(delay):
+                        was_cancelled = True
                         break
     finally:
         dashboard.stop()
+        if ydl is not None and not ydl_entered:
+            try:
+                ydl.close()
+            except Exception:
+                pass
+        try:
+            session.close()
+        except Exception:
+            pass
 
     if (normalize or transcode) and downloaded_files_batch:
         console.print("[bold cyan][*] Running Media Engineering Pipeline on downloaded files...[/bold cyan]")
@@ -739,7 +786,11 @@ def download_urls(
                 if media_maestro.transcode_video(f_path, tmp_out):
                     os.replace(tmp_out, f_path)
 
-
+    if failed == 0 and not was_cancelled and ledger is not None and checkpoint_file and os.path.isfile(checkpoint_file):
+        try:
+            os.remove(checkpoint_file)
+        except OSError:
+            pass
 
     print_summary_table(
         total=max(len(cleaned_urls) + initial_skipped, successful + skipped + failed),

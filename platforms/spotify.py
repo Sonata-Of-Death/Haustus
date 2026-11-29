@@ -19,6 +19,7 @@ from core.archive import (
     sanitize_filename,
     tag_audio_metadata,
 )
+from core.ytdl_format import apply_resilient_ytdl_defaults
 from ui.theme import FFMPEG_EXE, console
 
 
@@ -200,6 +201,7 @@ def _download_single_spotify_audio(
     }]
     sub_opts["quiet"] = True
     sub_opts["no_warnings"] = True
+    apply_resilient_ytdl_defaults(sub_opts)
 
     download_ok = False
     try:

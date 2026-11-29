@@ -1,4 +1,22 @@
-"""yt-dlp format string builders."""
+"""yt-dlp format string builders and resilient network defaults."""
+
+DEFAULT_YTDL_NETWORK_OPTS = {
+    "socket_timeout": 30,
+    "retries": 3,
+    "fragment_retries": 5,
+    "extractor_retries": 3,
+    "concurrent_fragment_downloads": 4,
+    "continuedl": True,
+}
+
+
+def apply_resilient_ytdl_defaults(ydl_opts: dict) -> dict:
+    """Apply safe timeout, retry, and parallel-fragment defaults without overriding explicit caller values."""
+    for key, val in DEFAULT_YTDL_NETWORK_OPTS.items():
+        ydl_opts.setdefault(key, val)
+    return ydl_opts
+
+
 def get_ydl_format(
     mode: str = "video",
     video_quality: str = "best",

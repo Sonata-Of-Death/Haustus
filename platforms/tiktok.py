@@ -25,6 +25,7 @@ from core.archive import (
 )
 from core.cookies import get_effective_tiktok_cookie_file, load_cookie_jar, prepare_tiktok_cookies
 from core.ytdl_format import (
+    apply_resilient_ytdl_defaults,
     get_ydl_format,
 )
 from platforms.base import resolve_collection_target_dir, run_collection_inventory
@@ -121,6 +122,7 @@ def process_tiktok_post(
         if embed_meta:
             sub_opts["writethumbnail"] = True
         sub_opts["outtmpl"] = video_outtmpl
+        apply_resilient_ytdl_defaults(sub_opts)
 
         with yt_dlp.YoutubeDL(sub_opts) as sub_ydl:
             ret = sub_ydl.download([url])
@@ -198,6 +200,7 @@ def process_tiktok_post(
         if embed_meta:
             sub_opts["writethumbnail"] = True
         sub_opts["outtmpl"] = video_outtmpl
+        apply_resilient_ytdl_defaults(sub_opts)
         with yt_dlp.YoutubeDL(sub_opts) as sub_ydl:
             ret = sub_ydl.download([url])
             if ret == 0:

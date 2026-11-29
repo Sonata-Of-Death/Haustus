@@ -26,6 +26,7 @@ from core.archive import (
 )
 from core.cookies import get_effective_reddit_cookie_file, load_cookie_jar
 from core.ytdl_format import (
+    apply_resilient_ytdl_defaults,
     get_ydl_format,
 )
 from ui.components import (
@@ -242,6 +243,7 @@ def process_reddit_post(
         console.print(f"[bold green]  [VIDEO] Downloading Reddit video {q_label} (with merged audio)...[/bold green]")
 
     try:
+        apply_resilient_ytdl_defaults(sub_opts)
         with yt_dlp.YoutubeDL(sub_opts) as sub_ydl:
             ret = sub_ydl.download([url])
             if ret == 0 or (post_id and check_disk_presence(output_dir, post_id)):
@@ -435,6 +437,7 @@ def download_reddit_feed(
         ydl_opts["cookiefile"] = cookie_file
 
     successful, skipped, failed = 0, 0, 0
+    apply_resilient_ytdl_defaults(ydl_opts)
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         for idx, post in enumerate(filtered_posts, 1):
             if check_cancel_requested():

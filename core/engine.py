@@ -2,6 +2,7 @@
 import os
 import re
 import shutil
+import threading
 import time
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -10,33 +11,41 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import yt_dlp
 
+from .logging_utils import get_logger
 from .media import MediaMaestro
 from .resilience import (
     AdaptiveNetworkManager,
     SessionCheckpointLedger,
 )
+from .ytdl_format import apply_resilient_ytdl_defaults
+
+logger = get_logger(__name__)
 
 
 class TokenBucketLimiter:
-    """Non-blocking token-bucket rate limiter per domain."""
+    """Thread-safe blocking token-bucket rate limiter per domain."""
+
     def __init__(self, rate: float, capacity: float):
         self.rate = rate
         self.capacity = capacity
         self.tokens = capacity
         self.last_update = time.monotonic()
+        self._lock = threading.Lock()
 
-    def acquire(self):
-        now = time.monotonic()
-        elapsed = now - self.last_update
-        self.tokens = min(self.capacity, self.tokens + elapsed * self.rate)
-        self.last_update = now
-        if self.tokens >= 1.0:
+    def acquire(self) -> None:
+        with self._lock:
+            now = time.monotonic()
+            elapsed = now - self.last_update
+            self.tokens = min(self.capacity, self.tokens + elapsed * self.rate)
+            self.last_update = now
+            if self.tokens >= 1.0:
+                self.tokens -= 1.0
+                return
+            wait_time = (1.0 - self.tokens) / self.rate
+            # Reserve the next token slot so concurrent threads queue cleanly.
             self.tokens -= 1.0
-            return
-        wait_time = (1.0 - self.tokens) / self.rate
-        time.sleep(wait_time)
-        self.tokens = 0.0
-        self.last_update = time.monotonic()
+        if wait_time > 0:
+            time.sleep(wait_time)
 
 class HighThroughputEngine:
     """Multi-stream download engine."""
@@ -154,7 +163,7 @@ class HighThroughputEngine:
                 ydl_opts["format"] = "bestvideo+bestaudio/best"
             ydl_opts["merge_output_format"] = "mp4"
 
-        return ydl_opts
+        return apply_resilient_ytdl_defaults(ydl_opts)
 
     def download_single(
         self,
@@ -182,21 +191,46 @@ class HighThroughputEngine:
             progress_hook=progress_hook
         )
 
-        downloaded_file = None
+        downloaded_file: Optional[str] = None
 
-        def _internal_hook(d):
+        def _internal_hook(d: dict) -> None:
             nonlocal downloaded_file
             if d.get("status") == "finished":
                 downloaded_file = d.get("filename")
             if progress_hook:
                 progress_hook(d)
 
+        def _postprocessor_hook(d: dict) -> None:
+            nonlocal downloaded_file
+            if d.get("status") == "finished":
+                info_dict = d.get("info_dict") or {}
+                final_path = info_dict.get("filepath") or info_dict.get("_filename")
+                if final_path:
+                    downloaded_file = final_path
+
         ydl_opts["progress_hooks"] = [_internal_hook]
+        ydl_opts["postprocessor_hooks"] = [_postprocessor_hook]
 
         try:
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 info = ydl.extract_info(url, download=True)
+                if not info:
+                    self.checkpoint.mark_failed(url, "No metadata returned by yt-dlp")
+                    return False, None
+
                 item_id = info.get("id") or url
+
+                # Prefer the authoritative post-processed filepath from yt-dlp info_dict.
+                req_downloads = info.get("requested_downloads") or []
+                if req_downloads and isinstance(req_downloads, list):
+                    fp = req_downloads[0].get("filepath")
+                    if fp and os.path.isfile(fp):
+                        downloaded_file = fp
+
+                if not downloaded_file or not os.path.isfile(downloaded_file):
+                    candidate = info.get("filepath") or info.get("_filename")
+                    if candidate and os.path.isfile(candidate):
+                        downloaded_file = candidate
 
                 if not downloaded_file:
                     target_ext = audio_format if mode == "audio" else "mp4"
@@ -230,6 +264,7 @@ class HighThroughputEngine:
                 return True, downloaded_file
 
         except Exception as e:
+            logger.debug("Suppressed error in download_single", exc_info=True)
             self.checkpoint.mark_failed(url, str(e))
             return False, None
 
@@ -274,6 +309,7 @@ class HighThroughputEngine:
                     if item_callback:
                         item_callback(url, ok, path)
                 except Exception:
+                    logger.debug("Suppressed error in download_batch_parallel", exc_info=True)
                     failed += 1
                     failed_urls.append(url)
                     if item_callback:

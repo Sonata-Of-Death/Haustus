@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
+import io
 import os
+import re
 import sys
 import tempfile
 import time
@@ -12,11 +14,13 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from rich.console import Console
 
 import core.archive as core_archive
+import core.config as core_config
 import features.downloader as features_downloader
 import platforms.base as platforms_base
 import platforms.instagram as platforms_instagram
 import platforms.youtube as platforms_youtube
 import ui.dashboard as ui_dashboard
+import ui.theme as ui_theme
 
 sys.path.insert(0, os.path.dirname(__file__))
 
@@ -296,6 +300,140 @@ class TestLiveDashboardAndDownloaderEnhancements(unittest.TestCase):
             info, is_single = platforms_instagram.extract_instagram_info("https://www.instagram.com/p/De4sHhSRGLO/", mock_ydl)
             self.assertIsNotNone(info)
             self.assertEqual(info.get("id"), "De4sHhSRGLO")
+
+    def test_speed_and_eta_spacing_no_collision(self):
+        console = Console(file=io.StringIO(), width=120, height=30, force_terminal=True)
+        dash = ui_dashboard.RichLiveDownloadDashboard(console)
+        dash.set_batch(2, 5)
+        dash.start_item(2, title="Sample Video", platform="YouTube", mode="VIDEO", quality="480")
+        dash._speed_str = "245.9 KB/s"
+        dash._eta_str = "01:02:03"
+        dash._batch_eta_str = "05:55"
+
+        with console.capture() as cap:
+            console.print(dash._build_screen())
+        rendered = re.sub(r"\x1b\[[0-9;]*m", "", cap.get())
+        self.assertNotIn("KB/sETA", rendered)
+        self.assertIn("245.9 KB/s", rendered)
+        self.assertIn("01:02:03  Total ETA", rendered)
+
+    def test_classify_log_tag_prioritizes_warn_prefix_over_keywords(self):
+        msg = "[!] Item failed with cookies (HTTP 403 or session error). Retrying anonymously..."
+        self.assertEqual(ui_dashboard._classify_log_tag(msg), "[WARN]")
+        self.assertEqual(ui_dashboard._classify_log_tag("[-] Fatal download failure"), "[FAIL]")
+        self.assertEqual(ui_dashboard._classify_log_tag("[OK] Downloaded successfully"), "[OK]")
+        self.assertEqual(ui_dashboard._classify_log_tag("HTTP 403 error occurred"), "[FAIL]")
+
+    def test_scrollable_logs_history_and_navigation(self):
+        console = Console(file=io.StringIO(), width=100, height=28, force_terminal=True)
+        dash = ui_dashboard.RichLiveDownloadDashboard(console)
+        for idx in range(1, 11):
+            dash.add_log("[INFO]", f"Entry {idx}")
+
+        # Full history is retained beyond 3 entries
+        self.assertEqual(len(dash._logs), 10)
+        view_sz = dash._log_view_size(28)
+        vis_live, s_live, e_live = dash._get_visible_logs(view_sz)
+        self.assertEqual(e_live, 10)
+        self.assertEqual(vis_live[-1][1], "Entry 10")
+
+        # Scroll up keeps view anchored even when a new log arrives
+        dash.scroll_logs(3)
+        self.assertEqual(dash._log_offset, 3)
+        dash.add_log("[INFO]", "Entry 11")
+        self.assertEqual(dash._log_offset, 4)
+
+        vis_scrolled, s_scr, e_scr = dash._get_visible_logs(view_sz)
+        self.assertEqual(e_scr, 7)
+        self.assertEqual(vis_scrolled[-1][1], "Entry 7")
+
+        with console.capture() as cap:
+            console.print(dash._build_screen())
+        self.assertIn("SCROLLED", cap.get())
+
+        # End key returns to live tail
+        dash._handle_scroll_scancode("O")
+        self.assertEqual(dash._log_offset, 0)
+
+        # Stopping saves logs for post-run Summary viewer
+        dash.stop()
+        self.assertEqual(len(ui_theme.get_last_session_logs()), 11)
+
+    def test_dashboard_refresh_clears_screen_on_terminal_resize(self):
+        console = Console(file=io.StringIO(), width=100, height=28, force_terminal=True)
+        dash = ui_dashboard.RichLiveDownloadDashboard(console)
+        dash.add_log("[INFO]", "First frame")
+
+        fake_stdout = io.StringIO()
+        fake_stdout.isatty = lambda: True  # type: ignore[method-assign]
+        with mock.patch("sys.stdout", fake_stdout):
+            dash.refresh(force=True)
+            console.width = 140
+            dash.refresh(force=True)
+
+        written = fake_stdout.getvalue()
+        self.assertIn("\033[2J\033[H", written)
+
+    def test_youtube_user_playlists_handles_401_with_silent_logger(self):
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as tf:
+            tf.write("# Netscape HTTP Cookie File\n")
+            cookie_path = tf.name
+        try:
+            with mock.patch("yt_dlp.YoutubeDL") as mock_ydl_cls:
+                mock_ydl = mock.MagicMock()
+                mock_ydl.extract_info.side_effect = Exception("HTTP Error 401: Unauthorized")
+                mock_ydl_cls.return_value.__enter__.return_value = mock_ydl
+
+                playlists = platforms_youtube.fetch_youtube_user_playlists(cookie_file=cookie_path)
+                self.assertEqual([p["id"] for p in playlists], ["WL", "LL"])
+                called_opts = mock_ydl_cls.call_args[0][0]
+                self.assertIn("logger", called_opts)
+        finally:
+            os.remove(cookie_path)
+
+    def test_youtube_playlist_failure_counts_once_and_retries_cookiefile_anonymously(self):
+        mock_dashboard = mock.MagicMock()
+        mock_ydl = mock.MagicMock()
+        mock_ydl.extract_info.return_value = {
+            "_type": "playlist",
+            "title": "FailOnce",
+            "entries": [{"id": "v_fail", "title": "Fail Video", "url": "https://youtube.com/watch?v=v_fail"}],
+        }
+        mock_ydl.params = {"cookiefile": "yt.txt"}
+        mock_ydl.cookiejar = None
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            archive_path = os.path.join(tmp_dir, "history.txt")
+            with mock.patch("platforms.youtube.check_disk_presence", return_value=False), \
+                 mock.patch("yt_dlp.YoutubeDL") as mock_ydl_cls:
+                mock_sub = mock.MagicMock()
+                mock_sub.download.return_value = 1
+                mock_ydl_cls.return_value.__enter__.return_value = mock_sub
+
+                res = platforms_youtube.process_youtube_url(
+                    "https://youtube.com/playlist?list=PLFAIL",
+                    tmp_dir,
+                    mock_ydl,
+                    archive_path,
+                    set(),
+                    delay=0,
+                    dashboard=mock_dashboard,
+                )
+                # Should attempt once with cookies and once anonymously
+                self.assertEqual(mock_sub.download.call_count, 2)
+                second_opts = mock_ydl_cls.call_args_list[1][0][0]
+                self.assertNotIn("cookiefile", second_opts)
+                self.assertNotIn("cookiejar", second_opts)
+                # Failed item must increment fail count once, not twice
+                self.assertEqual(res, (core_archive.RESULT_FAILED, 0, 0, 1))
+
+    def test_config_temp_dirs_use_haustus_naming(self):
+        self.assertIn(os.path.join("haustus", "sessions"), core_config.get_sessions_dir())
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            cfg = core_config.ConfigManager(os.path.join(tmp_dir, "cfg.json"))
+            path = cfg._get_or_create_temp_cookie_file("youtube", "profile", "# Netscape HTTP Cookie File\n")
+            self.assertIn(os.path.join("haustus", "cookies"), path)
+            self.assertNotIn("mbd_cookies", path)
 
 if __name__ == "__main__":
     unittest.main()

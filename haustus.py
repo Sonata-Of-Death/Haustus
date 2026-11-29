@@ -41,6 +41,8 @@ from core.cookies import (
     prepare_x_cookies,
 )
 from core.engine import HighThroughputEngine
+from core.logging_utils import configure_logging
+from core.updater import get_available_update, start_background_update_check
 from features.audio_mode import (
     run_audio_mode_menu,
 )
@@ -134,6 +136,7 @@ clean_dummy_cookie_profiles(config_mgr)
 def interactive_menu():
     """Run main interactive menu loop."""
     init_windows_terminal()
+    start_background_update_check()
     while True:
         clear_terminal()
         reset_breadcrumb("Main Menu")
@@ -194,6 +197,14 @@ def interactive_menu():
 
             det.add_row("")
             det.add_row(Text(f"  Hotkeys      Press [{item.key}] to trigger instantly", style=f"{A7_SIGNAL}"))
+            upd = get_available_update()
+            if upd:
+                det.add_row(
+                    Text(
+                        f"  [UPDATE] v{upd['latest']} available (current: v{upd['current']}) — run: {upd['command']}",
+                        style=f"dim {A7_BRASS}",
+                    )
+                )
 
             return Panel(det, title="DETAILS", title_align="left", box=BOX_STYLES["normal"], border_style=A7_SIGNAL)
 
@@ -288,6 +299,7 @@ def main():
     parser.add_argument("--normalize", action="store_true", help="Enable two-pass EBU R128 (-16 LUFS) loudness normalization")
     parser.add_argument("--transcode", action="store_true", help="Enable GPU-accelerated video transcoding (NVENC/VAAPI/AV1)")
     parser.add_argument("--parallel", action="store_true", help="Enable high-throughput multi-threaded parallel batch execution")
+    parser.add_argument("--debug", action="store_true", help="Enable verbose debug logging to private log file")
     parser.add_argument("--proxy", help="HTTP/HTTPS/SOCKS5 proxy URI (e.g. http://127.0.0.1:7890)")
     parser.add_argument("--speed-limit", help="Download bandwidth speed limit (e.g. '2M', '5M', '10M', '500K')")
     parser.add_argument("--embed-metadata", action="store_true", default=None, help="Force embedding thumbnail cover art and metadata tags")
@@ -301,6 +313,7 @@ def main():
     parser.add_argument("urls", nargs="*", help="Direct media URLs from 1000+ supported sites (YouTube, Instagram, TikTok, Vimeo, etc.) or direct media links")
 
     args = parser.parse_args()
+    configure_logging(debug=args.debug)
 
     if args.speed_limit:
         config_mgr.set_default_speed_limit(args.speed_limit)

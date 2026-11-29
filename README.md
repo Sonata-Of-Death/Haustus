@@ -10,7 +10,7 @@
 <p align="center">
   <a href="https://github.com/Sonata-Of-Death/Haustus/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Sonata-Of-Death/Haustus/ci.yml?branch=main&label=CI&labelColor=1B1917&style=for-the-badge" height="28"></a>
   <img alt="license" src="https://img.shields.io/badge/license-MIT-E87A24?labelColor=1B1917&style=for-the-badge" height="28">
-  <img alt="version" src="https://img.shields.io/badge/version-1.0.0-C8A96E?labelColor=1B1917&style=for-the-badge" height="28">
+  <img alt="version" src="https://img.shields.io/badge/version-1.1.0-C8A96E?labelColor=1B1917&style=for-the-badge" height="28">
   <img alt="python" src="https://img.shields.io/badge/python-3.10+-C8A96E?labelColor=1B1917&style=for-the-badge" height="28">
 </p>
 

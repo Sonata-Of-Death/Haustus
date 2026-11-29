@@ -20,6 +20,7 @@ from core.archive import (
 )
 from core.cookies import get_effective_x_cookie_file, load_cookie_jar, prepare_x_cookies
 from core.ytdl_format import (
+    apply_resilient_ytdl_defaults,
     get_ydl_format,
 )
 from platforms.base import resolve_collection_target_dir, run_collection_inventory
@@ -298,6 +299,7 @@ def process_x_post(
         console.print(f"[bold green]  [VIDEO] Downloading X video {q_label}...[/bold green]")
 
     try:
+        apply_resilient_ytdl_defaults(sub_opts)
         with yt_dlp.YoutubeDL(sub_opts) as sub_ydl:
             ret = sub_ydl.download([url])
             if ret == 0 or (post_id and check_disk_presence(output_dir, post_id)):

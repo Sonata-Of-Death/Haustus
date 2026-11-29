@@ -6,16 +6,40 @@ import json
 import os
 import re
 import shutil
-import tempfile
 from typing import Any, Dict, List, Optional
 
+from .logging_utils import get_logger
+
 DEFAULT_CONFIG_FILE = "config.json"
+logger = get_logger(__name__)
+
+
+def _get_private_state_dir(subdir: str) -> str:
+    """Return a private per-user state directory with restricted permissions on POSIX."""
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    else:
+        base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    target = os.path.join(base, "haustus", subdir)
+    os.makedirs(target, mode=0o700, exist_ok=True)
+    if os.name == "posix":
+        try:
+            os.chmod(target, 0o700)
+        except OSError:
+            logger.debug("Suppressed error in _get_private_state_dir", exc_info=True)
+    return target
+
+
+def _safe_cookie_profile_filename(platform: str, profile_name: str) -> str:
+    safe_name = re.sub(r'[\\/*?:"<>|@\s]', "_", profile_name).strip("_").lower()
+    if not safe_name:
+        safe_name = "default"
+    return f"{platform}_{safe_name}.txt"
+
 
 def get_sessions_dir() -> str:
-    """Get internal dedicated sessions folder in system temp directory."""
-    d = os.path.join(tempfile.gettempdir(), "mbd_sessions")
-    os.makedirs(d, exist_ok=True)
-    return d
+    """Get internal dedicated sessions folder in private per-user state directory."""
+    return _get_private_state_dir("sessions")
 
 def get_default_desktop_dir() -> str:
     """Get standard user Desktop download destination."""
@@ -77,7 +101,7 @@ class ConfigManager:
                                 p["data"] = f.read().strip()
                             changed = True
                         except (IOError, OSError):
-                            pass
+                            logger.debug("Suppressed error in _migrate_legacy_cookies read", exc_info=True)
 
         legacy_files = [
             "cookies.txt", "instagram_cookies.txt", "tiktok_cookies.txt",
@@ -93,7 +117,7 @@ class ConfigManager:
                     os.remove(c_file)
                     changed = True
                 except (IOError, OSError):
-                    pass
+                    logger.debug("Suppressed error in _migrate_legacy_cookies remove", exc_info=True)
 
         # Clean up legacy .sessions directory if present.
         sessions_dir = os.path.abspath(".sessions")
@@ -102,7 +126,7 @@ class ConfigManager:
                 shutil.rmtree(sessions_dir, ignore_errors=True)
                 changed = True
             except Exception:
-                pass
+                logger.debug("Suppressed error in _migrate_legacy_cookies rmtree", exc_info=True)
 
         # Remove legacy file path references from cookie profiles.
         for plat in ("instagram", "tiktok", "youtube", "x", "soundcloud", "reddit", "facebook", "pinterest", "twitch", "threads", "spotify"):
@@ -152,7 +176,7 @@ class ConfigManager:
                                 data[k][sub_k] = sub_v
                 return data
             except (IOError, OSError, json.JSONDecodeError):
-                pass
+                logger.debug("Suppressed error in _load", exc_info=True)
         state = self._default_state()
         self.save(state)
         return state
@@ -176,7 +200,7 @@ class ConfigManager:
             else:
                 os.rename(tmp_path, self.config_path)
         except (IOError, OSError):
-            pass
+            logger.debug("Suppressed error in save", exc_info=True)
 
     def get_output_dirs(self) -> List[str]:
         dirs = self.data.get("output_dirs", [])
@@ -407,19 +431,20 @@ class ConfigManager:
         return cookie_data.strip() + "\n"
 
     def _get_or_create_temp_cookie_file(self, platform: str, profile_name: str, cookie_data: str) -> str:
-        """Get ephemeral cookie file path."""
-        temp_dir = os.path.join(tempfile.gettempdir(), "mbd_cookies")
-        os.makedirs(temp_dir, exist_ok=True)
-        safe_name = re.sub(r'[\\/*?:"<>|@\s]', "_", profile_name).strip("_").lower()
-        if not safe_name:
-            safe_name = "default"
-        file_path = os.path.join(temp_dir, f"{platform}_{safe_name}.txt")
+        """Get ephemeral cookie file path in private per-user directory."""
+        temp_dir = _get_private_state_dir("cookies")
+        file_path = os.path.join(temp_dir, _safe_cookie_profile_filename(platform, profile_name))
         try:
             normalized = self._normalize_netscape_cookie_str(cookie_data)
             with open(file_path, "w", encoding="utf-8") as f:
                 f.write(normalized)
+            if os.name == "posix":
+                try:
+                    os.chmod(file_path, 0o600)
+                except OSError:
+                    logger.debug("Suppressed error in _get_or_create_temp_cookie_file chmod", exc_info=True)
         except Exception:
-            pass
+            logger.debug("Suppressed error in _get_or_create_temp_cookie_file", exc_info=True)
         return os.path.abspath(file_path)
 
     def get_cookie_profiles(self, platform: str) -> List[Dict[str, str]]:
@@ -544,13 +569,15 @@ class ConfigManager:
                 rem = self.data["cookies"][plat]["profiles"]
                 self.data["cookies"][plat]["default"] = rem[0]["name"] if rem else None
             # Remove corresponding temporary cookie file if present.
-            safe_name = re.sub(r'[\\/*?:"<>|@\s]', "_", name).strip("_").lower()
-            temp_path = os.path.join(tempfile.gettempdir(), "mbd_cookies", f"{plat}_{safe_name}.txt")
+            temp_path = os.path.join(
+                _get_private_state_dir("cookies"),
+                _safe_cookie_profile_filename(plat, name),
+            )
             if os.path.isfile(temp_path):
                 try:
                     os.remove(temp_path)
                 except (IOError, OSError):
-                    pass
+                    logger.debug("Suppressed error in delete_cookie_profile", exc_info=True)
             self.save()
 
     def save_internal_session(self, platform: str, username: str, content: str, set_as_default: bool = True) -> str:

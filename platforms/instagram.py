@@ -25,6 +25,7 @@ from core.archive import (
 )
 from core.cookies import get_effective_instagram_cookie_file, load_cookie_jar, prepare_cookies
 from core.ytdl_format import (
+    apply_resilient_ytdl_defaults,
     get_ydl_format,
 )
 from platforms.base import resolve_collection_target_dir, run_collection_inventory
@@ -63,6 +64,7 @@ def extract_instagram_info(url: str, ydl: yt_dlp.YoutubeDL) -> tuple[dict | None
     probe_opts["logger"] = SilentProbeLogger()
     probe_opts["quiet"] = True
     probe_opts["no_warnings"] = True
+    apply_resilient_ytdl_defaults(probe_opts)
 
     try:
         with yt_dlp.YoutubeDL(probe_opts) as probe_ydl:
@@ -100,6 +102,7 @@ def extract_instagram_info(url: str, ydl: yt_dlp.YoutubeDL) -> tuple[dict | None
             anon_opts["logger"] = SilentProbeLogger()
             anon_opts["quiet"] = True
             anon_opts["no_warnings"] = True
+            apply_resilient_ytdl_defaults(anon_opts)
             with yt_dlp.YoutubeDL(anon_opts) as anon_ydl:
                 anon_ie = yt_dlp.extractor.get_info_extractor("Instagram")(anon_ydl)
                 if anon_ie.suitable(url):
@@ -162,6 +165,7 @@ def process_instagram_post(
                 sub_opts["format"] = fmt_str
                 sub_opts["postprocessors"] = pps
                 sub_opts["outtmpl"] = audio_file
+                apply_resilient_ytdl_defaults(sub_opts)
                 with yt_dlp.YoutubeDL(sub_opts) as sub_ydl:
                     sub_ydl.process_ie_result(entry, download=True)
             if check_disk_presence(output_dir, post_id):
@@ -199,6 +203,7 @@ def process_instagram_post(
                     sub_opts["postprocessors"] = pps
                 sub_opts["outtmpl"] = video_outtmpl
                 sub_opts["ignoreerrors"] = True
+                apply_resilient_ytdl_defaults(sub_opts)
                 with yt_dlp.YoutubeDL(sub_opts) as sub_ydl:
                     sub_ydl.process_ie_result(entry, download=True)
                 saved_count += 1
@@ -274,6 +279,7 @@ def process_instagram_post(
         if embed_meta:
             sub_opts["writethumbnail"] = True
         sub_opts["outtmpl"] = out_file
+        apply_resilient_ytdl_defaults(sub_opts)
 
         try:
             with yt_dlp.YoutubeDL(sub_opts) as sub_ydl:
@@ -287,6 +293,7 @@ def process_instagram_post(
             anon_opts = dict(sub_opts)
             anon_opts.pop("cookiejar", None)
             anon_opts.pop("cookiefile", None)
+            apply_resilient_ytdl_defaults(anon_opts)
             try:
                 with yt_dlp.YoutubeDL(anon_opts) as anon_ydl:
                     anon_ie = yt_dlp.extractor.get_info_extractor("Instagram")(anon_ydl)

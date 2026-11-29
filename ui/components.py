@@ -25,6 +25,7 @@ from ui.theme import (
     config_mgr,
     console,
     get_key,
+    get_last_session_logs,
     init_windows_terminal,
     normalize_hotkey_char,
     render_screen,
@@ -596,13 +597,135 @@ def interactive_confirm(question: str, default: bool = True) -> bool:
     console.print(f"[{A7_TEXT}]{question}:[/] [{style}]{res_str}[/{style}]")
     return current == 0
 
+def _log_tag_style(tag: str) -> str:
+    """Resolve display style for a log entry tag."""
+    if "OK" in tag or "DONE" in tag:
+        return f"bold {A7_OK}"
+    if "FAIL" in tag or "ERROR" in tag:
+        return f"bold {A7_DANGER}"
+    if "WARN" in tag:
+        return f"bold {A7_SIGNAL}"
+    if "SKIP" in tag:
+        return f"dim {A7_MUTED}"
+    return f"bold {A7_BRASS}"
+
+
+def _build_log_viewer_screen(
+    logs: list[tuple[str, str]],
+    view_offset: int,
+    page_size: int,
+    width: int,
+    title: str,
+) -> Any:
+    """Build the scrollable log viewer frame for the given viewport slice."""
+    visible = logs[view_offset:view_offset + page_size]
+    log_grid = Table.grid(expand=True, padding=(0, 0))
+    log_grid.add_column(ratio=1)
+
+    max_msg_len = max(20, width - 22)
+    for idx, (tag, msg) in enumerate(visible, start=view_offset + 1):
+        row_t = Text()
+        row_t.append(f"{idx:>3} ", style=f"dim {A7_MUTED}")
+        row_t.append(f"{tag:<7} ", style=_log_tag_style(tag))
+        clean_msg = msg if len(msg) <= max_msg_len else msg[:max_msg_len - 3] + "..."
+        row_t.append(clean_msg, style=f"{A7_TEXT}")
+        log_grid.add_row(row_t)
+
+    for _ in range(page_size - len(visible)):
+        log_grid.add_row("")
+
+    start_n = view_offset + 1
+    end_n = min(len(logs), view_offset + page_size)
+    log_panel = Panel(
+        log_grid,
+        title=f"{title}  [{start_n}-{end_n} / {len(logs)}]",
+        title_align="left",
+        box=BOX_STYLES["normal"],
+        border_style=A7_SIGNAL,
+        padding=(0, 1),
+    )
+    return render_screen(
+        "Download  >  Session Logs",
+        log_panel,
+        "[Up/Down] Scroll [PgUp/PgDn] Page [Home/End] Jump [Esc/Enter/L] Close",
+    )
+
+
+def show_scrollable_logs(logs: list[tuple[str, str]], title: str = "SESSION LOGS") -> None:
+    """Display an interactive scrollable full-screen viewer for recorded session logs."""
+    if not logs or not sys.stdin.isatty():
+        return
+
+    last_lines = 0
+    last_size = (console.width, console.height)
+    view_offset: int | None = None
+
+    try:
+        sys.stdout.write("\033[?25l")
+        sys.stdout.flush()
+
+        while True:
+            w, h = console.width, console.height
+            page_size = max(5, min(24, h - 10))
+            max_top = max(0, len(logs) - page_size)
+            view_offset = max_top if view_offset is None else max(0, min(max_top, view_offset))
+
+            screen = _build_log_viewer_screen(logs, view_offset, page_size, w, title)
+            with console.capture() as cap:
+                console.print(screen)
+
+            rendered_text = cap.get()
+            lines = rendered_text.count("\n")
+
+            if (w, h) != last_size:
+                out_buf = "\033[2J\033[H" + rendered_text
+            elif last_lines > 0:
+                out_buf = f"\033[{last_lines}F\033[0J" + rendered_text
+            else:
+                out_buf = rendered_text
+
+            sys.stdout.write(out_buf)
+            sys.stdout.flush()
+            last_lines = lines
+            last_size = (w, h)
+
+            key = normalize_hotkey_char(get_key())
+            if key in ("up", "k", "K"):
+                view_offset = max(0, view_offset - 1)
+            elif key in ("down", "j", "J"):
+                view_offset = min(max_top, view_offset + 1)
+            elif key == "pageup":
+                view_offset = max(0, view_offset - page_size)
+            elif key == "pagedown":
+                view_offset = min(max_top, view_offset + page_size)
+            elif key == "home":
+                view_offset = 0
+            elif key == "end":
+                view_offset = max_top
+            elif key in ("enter", "space", "esc", "q", "Q", "l", "L"):
+                break
+    finally:
+        if last_lines > 0:
+            sys.stdout.write(f"\033[{last_lines}F\033[0J")
+        sys.stdout.write("\033[?25h")
+        sys.stdout.flush()
+
+
 def pause_prompt(message: str = "Press [Enter] or [Esc] to return to main menu..."):
     """Wait for user to press Enter, Esc, or any key before continuing."""
     if not sys.stdin.isatty():
         return
-    console.print(f"[dim]{message}[/dim]")
+    logs = get_last_session_logs()
+    if logs and "return to main menu" in message.lower():
+        console.print(f"[dim]Press [L] to inspect logs ({len(logs)} entries), or [Enter] / [Esc] to return to main menu...[/dim]")
+    else:
+        console.print(f"[dim]{message}[/dim]")
     while True:
         key = normalize_hotkey_char(get_key())
+        if key in ("l", "L") and logs:
+            show_scrollable_logs(logs)
+            console.print(f"[dim]{message}[/dim]")
+            continue
         if key in ("enter", "space", "esc", "q", "Q", "h", "H", "?", "؟"):
             break
 

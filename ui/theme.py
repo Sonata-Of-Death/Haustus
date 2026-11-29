@@ -57,6 +57,18 @@ except Exception:
     pass
 
 _breadcrumb_stack: list[str] = ["Main Menu"]
+_last_session_logs: list[tuple[str, str]] = []
+
+
+def set_last_session_logs(logs: list[tuple[str, str]]) -> None:
+    """Store logs from the most recent download session for post-run review."""
+    global _last_session_logs
+    _last_session_logs = list(logs)
+
+
+def get_last_session_logs() -> list[tuple[str, str]]:
+    """Retrieve logs recorded during the most recent download session."""
+    return list(_last_session_logs)
 
 def get_box_styles():
     use_ascii = (
@@ -446,7 +458,12 @@ def print_summary_table(total: int, succeeded: int, skipped: int, failed: int, o
     body_grid.add_row(p_iss)
     body_grid.add_row(p_dst)
 
-    screen = render_screen("Download  >  Summary", body_grid, "[Enter] Back to main menu [Esc] Back")
+    footer_hint = (
+        "[L] View Session Logs [Enter] Back to main menu [Esc] Back"
+        if _last_session_logs
+        else "[Enter] Back to main menu [Esc] Back"
+    )
+    screen = render_screen("Download  >  Summary", body_grid, footer_hint)
     console.print()
     console.print(screen)
     console.print()

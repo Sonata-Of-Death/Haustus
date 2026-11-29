@@ -4,10 +4,16 @@ import json
 import os
 import random
 import tempfile
+import threading
 import time
+from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 
 import requests
+
+from .logging_utils import get_logger
+
+logger = get_logger(__name__)
 
 
 class CircuitBreakerTrippedException(Exception):
@@ -55,10 +61,13 @@ class AdaptiveNetworkManager:
         # RFC 2822 date format.
         try:
             target_dt = email.utils.parsedate_to_datetime(val)
-            now_dt = email.utils.datetime.datetime.now(email.utils.timezone.utc)
+            if target_dt.tzinfo is None:
+                target_dt = target_dt.replace(tzinfo=timezone.utc)
+            now_dt = datetime.now(timezone.utc)
             delta = (target_dt - now_dt).total_seconds()
             return max(1.0, delta)
         except Exception:
+            logger.debug("Suppressed error in _parse_retry_after", exc_info=True)
             return None
 
     def record_success(self, duration: float):
@@ -108,6 +117,7 @@ class AdaptiveNetworkManager:
                 if resp.status_code in (429, 403, 503):
                     is_429 = resp.status_code == 429
                     self.record_failure(is_rate_limit=is_429)
+                    self.check_circuit()
 
                     retry_after = self._parse_retry_after(resp)
                     sleep_time = retry_after if retry_after else self._calculate_backoff_sleep(attempt)
@@ -139,6 +149,7 @@ class SessionCheckpointLedger:
 
     def __init__(self, checkpoint_path: str = ".download_checkpoint.json"):
         self.path = os.path.abspath(checkpoint_path)
+        self._lock = threading.Lock()
         self.state: Dict[str, Any] = {
             "version": 1,
             "created_at": time.time(),
@@ -146,21 +157,26 @@ class SessionCheckpointLedger:
             "pagination_cursor": None,
             "pending_urls": [],
             "completed_ids": [],
+            "completed_urls": [],
             "failed_records": {},  # {url: {"error": str, "attempts": int, "retry_at": float}}
         }
         self.load()
 
     def load(self):
         """Load state from disk if present."""
-        if os.path.isfile(self.path):
-            try:
-                with open(self.path, "r", encoding="utf-8") as f:
-                    self.state = json.load(f)
-            except Exception:
-                pass
+        with self._lock:
+            if os.path.isfile(self.path):
+                try:
+                    with open(self.path, "r", encoding="utf-8") as f:
+                        loaded = json.load(f)
+                        if isinstance(loaded, dict):
+                            self.state = loaded
+                except Exception:
+                    logger.debug("Suppressed error in SessionCheckpointLedger.load", exc_info=True)
+            self.state.setdefault("completed_urls", [])
 
-    def save(self):
-        """Atomically persist state to disk via write-then-rename."""
+    def _save_unlocked(self):
+        """Atomically persist state to disk while caller holds self._lock."""
         self.state["updated_at"] = time.time()
         dir_name = os.path.dirname(self.path) or "."
         os.makedirs(dir_name, exist_ok=True)
@@ -171,53 +187,74 @@ class SessionCheckpointLedger:
                 json.dump(self.state, f, indent=2)
             os.replace(tmp_file, self.path)
         except Exception:
+            logger.debug("Suppressed error in SessionCheckpointLedger._save_unlocked", exc_info=True)
             if os.path.exists(tmp_file):
                 os.remove(tmp_file)
 
+    def save(self):
+        """Atomically persist state to disk via write-then-rename."""
+        with self._lock:
+            self._save_unlocked()
+
     def initialize_batch(self, urls: List[str]):
         """Register a new list of URLs to process."""
-        completed_set = set(self.state.get("completed_ids", []))
-        current_pending = set(self.state.get("pending_urls", []))
-        for u in urls:
-            u_clean = u.strip()
-            if u_clean and u_clean not in completed_set and u_clean not in current_pending:
-                self.state["pending_urls"].append(u_clean)
-        self.save()
+        with self._lock:
+            completed_ids = set(self.state.get("completed_ids", []))
+            completed_urls = set(self.state.get("completed_urls", []))
+            current_pending = set(self.state.get("pending_urls", []))
+            for u in urls:
+                u_clean = u.strip()
+                if (
+                    u_clean
+                    and u_clean not in completed_ids
+                    and u_clean not in completed_urls
+                    and u_clean not in current_pending
+                ):
+                    self.state["pending_urls"].append(u_clean)
+                    current_pending.add(u_clean)
+            self._save_unlocked()
 
     def mark_completed(self, item_id: str, url: str):
         """Mark an item as successfully downloaded."""
-        if item_id and item_id not in self.state["completed_ids"]:
-            self.state["completed_ids"].append(item_id)
-        if url in self.state["pending_urls"]:
-            self.state["pending_urls"].remove(url)
-        self.state["failed_records"].pop(url, None)
-        self.save()
+        with self._lock:
+            if item_id and item_id not in self.state["completed_ids"]:
+                self.state["completed_ids"].append(item_id)
+            completed_urls = self.state.setdefault("completed_urls", [])
+            if url and url not in completed_urls:
+                completed_urls.append(url)
+            if url in self.state["pending_urls"]:
+                self.state["pending_urls"].remove(url)
+            self.state["failed_records"].pop(url, None)
+            self._save_unlocked()
 
     def mark_failed(self, url: str, error_msg: str, retry_delay: float = 45.0):
         """Record an item failure with backoff retry timestamp."""
-        record = self.state["failed_records"].get(url, {"attempts": 0})
-        record["attempts"] += 1
-        record["error"] = error_msg
-        record["retry_at"] = time.time() + retry_delay
-        self.state["failed_records"][url] = record
-        self.save()
+        with self._lock:
+            record = self.state["failed_records"].get(url, {"attempts": 0})
+            record["attempts"] += 1
+            record["error"] = error_msg
+            record["retry_at"] = time.time() + retry_delay
+            self.state["failed_records"][url] = record
+            self._save_unlocked()
 
     def update_pagination_cursor(self, cursor: Optional[str]):
         """Persist API feed pagination cursor (e.g. Instagram max_id)."""
-        self.state["pagination_cursor"] = cursor
-        self.save()
+        with self._lock:
+            self.state["pagination_cursor"] = cursor
+            self._save_unlocked()
 
     def get_pending_queue(self) -> List[str]:
         """Return URLs eligible for processing right now."""
-        now = time.time()
-        queue = list(self.state.get("pending_urls", []))
+        with self._lock:
+            now = time.time()
+            queue = list(self.state.get("pending_urls", []))
 
-        # Include retriable failures whose delay has elapsed.
-        for url, record in self.state.get("failed_records", {}).items():
-            if now >= record.get("retry_at", 0) and record.get("attempts", 0) < 4:
-                if url not in queue:
-                    queue.append(url)
-        return queue
+            # Include retriable failures whose delay has elapsed.
+            for url, record in self.state.get("failed_records", {}).items():
+                if now >= record.get("retry_at", 0) and record.get("attempts", 0) < 4:
+                    if url not in queue:
+                        queue.append(url)
+            return queue
 
 
 class ProxyNode:
@@ -256,7 +293,7 @@ class ResilientProxyPool:
                 node.failures = 0
                 return True
         except Exception:
-            pass
+            logger.debug("Suppressed error in ResilientProxyPool.probe_node", exc_info=True)
 
         node.failures += 1
         node.is_healthy = False

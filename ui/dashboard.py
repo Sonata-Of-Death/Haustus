@@ -1,10 +1,12 @@
 """Live download progress dashboard."""
 import os
 import re
+import select
 import subprocess
 import sys
 import threading
 import time
+from typing import Any
 
 from rich.console import Console
 from rich.panel import Panel
@@ -21,7 +23,33 @@ from core.constants import (
     A7_TEXT,
 )
 from ui.components import interactive_confirm
-from ui.theme import BOX_STYLES, console, make_progress_bar, normalize_hotkey_char
+from ui.theme import (
+    BOX_STYLES,
+    console,
+    make_progress_bar,
+    normalize_hotkey_char,
+    set_last_session_logs,
+)
+
+MAX_LOG_HISTORY = 500
+
+
+def _classify_log_tag(clean: str) -> str:
+    """Determine log severity tag while prioritizing explicit bracket markers."""
+    if "[OK]" in clean or "[+]" in clean:
+        return "[OK]"
+    if "[!]" in clean or "[WARN]" in clean:
+        return "[WARN]"
+    if "[-]" in clean or "[ERROR]" in clean or "[FAIL]" in clean:
+        return "[FAIL]"
+    if "[SKIPPED]" in clean or "[>>]" in clean:
+        return "[SKIP]"
+    low = clean.lower()
+    if "error" in low or "failed" in low:
+        return "[FAIL]"
+    if "warning" in low:
+        return "[WARN]"
+    return "[INFO]"
 
 
 class SkipItemRequested(Exception):
@@ -63,9 +91,38 @@ class YtdlQuietLogger:
         if self.dashboard and clean:
             self.dashboard.add_log("[FAIL]", clean)
 
+def _read_posix_char_nonblocking() -> str | None:
+    """Read a single key or normalized arrow/page scancode on POSIX without blocking."""
+    try:
+        ready, _, _ = select.select([sys.stdin], [], [], 0)
+        if not ready:
+            return None
+        ch = sys.stdin.read(1)
+        if not ch:
+            return None
+        if ch == "\x1b":
+            seq_ready, _, _ = select.select([sys.stdin], [], [], 0.01)
+            if seq_ready:
+                nxt = sys.stdin.read(1)
+                if nxt == "[":
+                    code_ready, _, _ = select.select([sys.stdin], [], [], 0.01)
+                    if code_ready:
+                        code = sys.stdin.read(1)
+                        if code in ("5", "6"):
+                            tilde_ready, _, _ = select.select([sys.stdin], [], [], 0.01)
+                            if tilde_ready:
+                                sys.stdin.read(1)
+                            return "\x1b[5~" if code == "5" else "\x1b[6~"
+                        return f"\x1b[{code}"
+            return "\x1b"
+        return ch
+    except Exception:
+        return None
+
+
 def check_cancel_requested() -> bool:
     """Check if Esc key was pressed. If so, prompt confirmation before aborting."""
-    if os.name == "nt":
+    if os.name == "nt" and sys.stdin.isatty():
         import msvcrt
         if msvcrt.kbhit():
             ch = msvcrt.getwch()
@@ -78,6 +135,15 @@ def check_cancel_requested() -> bool:
                     return True
                 else:
                     console.print("[bold green][RESUMING] Download continuing...[/bold green]\n")
+    elif os.name == "posix" and sys.stdin.isatty():
+        ch = _read_posix_char_nonblocking()
+        if ch == "\x1b":
+            console.print("[bold yellow][!] [ESC] Detected: Process pause / abort requested.[/bold yellow]")
+            if interactive_confirm("Are you sure you want to abort the current download process?", default=False):
+                console.print("[bold red][CANCELLED] Download aborted by user.[/bold red]")
+                return True
+            else:
+                console.print("[bold green][RESUMING] Download continuing...[/bold green]\n")
     return False
 
 def interruptible_sleep(duration: float) -> bool:
@@ -118,7 +184,9 @@ class RichLiveDownloadDashboard:
         self._percent = 0.0
         self._stage = "download"
         self._logs = []
+        self._log_offset = 0
         self._last_lines = 0
+        self._last_size = (0, 0)
         self._last_render_time = 0.0
         self._orig_print = None
         self._in_capture = False
@@ -129,6 +197,10 @@ class RichLiveDownloadDashboard:
         self._last_bytes = 0
         self._last_time = 0.0
         self._running = False
+        self._bg_stop_event = threading.Event()
+        self._bg_thread: threading.Thread | None = None
+        self._posix_orig_termios: Any = None
+        self._key_lock = threading.Lock()
 
     def set_output_dir(self, output_dir: str):
         with self._lock:
@@ -160,59 +232,192 @@ class RichLiveDownloadDashboard:
         with self._lock:
             self._skip_current = True
 
-    def poll_live_keys(self):
-        """Non-blocking hotkey handler for [P] Pause/Resume, [S] Skip, [O] Open folder."""
-        if self._skip_current:
+    def _log_view_size(self, height: int | None = None) -> int:
+        """Compute number of visible log lines suited to current terminal height."""
+        h = height if height is not None else self.console.height
+        if h >= 30:
+            return 5
+        if h >= 26:
+            return 4
+        return 3
+
+    def scroll_logs(self, delta: int) -> None:
+        """Scroll log viewport up (positive delta) or down (negative delta)."""
+        with self._lock:
+            view_sz = self._log_view_size()
+            max_offset = max(0, len(self._logs) - view_sz)
+            self._log_offset = max(0, min(max_offset, self._log_offset + delta))
+
+    def scroll_logs_to_end(self) -> None:
+        """Jump log viewport back to live auto-follow at the latest entry."""
+        with self._lock:
+            self._log_offset = 0
+
+    def _get_visible_logs(self, view_size: int) -> tuple[list[tuple[str, str]], int, int]:
+        """Return visible log slice and 1-based start/end indices."""
+        total = len(self._logs)
+        if total == 0:
+            return [], 0, 0
+        max_offset = max(0, total - view_size)
+        self._log_offset = max(0, min(max_offset, self._log_offset))
+        end_idx = total - self._log_offset
+        start_idx = max(0, end_idx - view_size)
+        return self._logs[start_idx:end_idx], start_idx + 1, end_idx
+
+    def _handle_scroll_scancode(self, ch2: str) -> bool:
+        """Handle Windows extended navigation scancodes for live log scrolling."""
+        if ch2 == "H":  # Up
+            self.scroll_logs(1)
+        elif ch2 == "P":  # Down
+            self.scroll_logs(-1)
+        elif ch2 == "I":  # PageUp
+            self.scroll_logs(self._log_view_size())
+        elif ch2 == "Q":  # PageDown
+            self.scroll_logs(-self._log_view_size())
+        elif ch2 == "G":  # Home
+            self.scroll_logs(len(self._logs))
+        elif ch2 == "O":  # End
+            self.scroll_logs_to_end()
+        else:
+            return False
+        self.refresh(force=True)
+        return True
+
+    def _handle_scroll_char(self, low: str) -> bool:
+        """Handle single-key log scroll shortcuts."""
+        if low in ("k", "["):
+            self.scroll_logs(1)
+        elif low in ("j", "]"):
+            self.scroll_logs(-1)
+        else:
+            return False
+        self.refresh(force=True)
+        return True
+
+    def _trigger_skip(self, raise_exc: bool = True) -> None:
+        """Mark active item skipped and optionally raise SkipItemRequested on main thread."""
+        self._paused = False
+        if raise_exc:
             self._skip_current = False
+            self.add_log("[SKIP]", "Skipping current item ([S] pressed)...")
+            self.refresh(force=True)
             raise SkipItemRequested("Skipped by user hotkey [S]")
+        self._skip_current = True
+        self.add_log("[SKIP]", "Skipping current item ([S] pressed)...")
+        self.refresh(force=True)
 
-        if os.name != "nt" or not sys.stdin.isatty():
-            return
+    def _toggle_pause(self) -> None:
+        """Toggle paused state and log transition."""
+        self._paused = not self._paused
+        if self._paused:
+            self.add_log("[WARN]", "PAUSED - Press [P] to resume or [S] to skip")
+        else:
+            self.add_log("[INFO]", "Resumed download")
+        self.refresh(force=True)
 
+    def _dispatch_key_token(self, token: str, raise_on_skip: bool = True) -> str | None:
+        """Dispatch a normalized single key or escape sequence."""
+        posix_scancodes = {
+            "\x1b[A": "H",
+            "\x1b[B": "P",
+            "\x1b[5~": "I",
+            "\x1b[6~": "Q",
+            "\x1b[H": "G",
+            "\x1b[F": "O",
+        }
+        if token in posix_scancodes:
+            self._handle_scroll_scancode(posix_scancodes[token])
+            return None
+        if token == "\x03":
+            self._paused = False
+            if raise_on_skip:
+                raise KeyboardInterrupt()
+            return None
+        low = normalize_hotkey_char(token).lower()
+        if self._handle_scroll_char(low):
+            return None
+        if low == "s":
+            self._trigger_skip(raise_exc=raise_on_skip)
+            return None
+        if low == "o":
+            self.open_output_folder()
+            return None
+        if low == "p":
+            self._toggle_pause()
+            return "p"
+        return low
+
+    def _poll_windows_keys(self, raise_on_skip: bool = True) -> None:
+        """Drain pending Windows msvcrt key events."""
         import msvcrt
         while msvcrt.kbhit():
             ch = msvcrt.getwch()
             if ch in ("\x00", "\xe0"):
                 if msvcrt.kbhit():
-                    msvcrt.getwch()
+                    self._handle_scroll_scancode(msvcrt.getwch())
                 continue
-            low = normalize_hotkey_char(ch).lower()
-            if low == "s":
-                self._skip_current = False
-                self.add_log("[SKIP]", "Skipping current item ([S] pressed)...")
-                self.refresh(force=True)
-                raise SkipItemRequested("Skipped by user hotkey [S]")
-            elif low == "o":
-                self.open_output_folder()
-            elif low == "p":
-                self._paused = not self._paused
-                if self._paused:
-                    self.add_log("[WARN]", "PAUSED - Press [P] to resume or [S] to skip")
-                    self.refresh(force=True)
-                    while self._paused:
-                        time.sleep(0.1)
-                        if msvcrt.kbhit():
-                            pch = msvcrt.getwch()
-                            if pch in ("\x00", "\xe0"):
-                                if msvcrt.kbhit():
-                                    msvcrt.getwch()
-                                continue
-                            plow = normalize_hotkey_char(pch).lower()
-                            if plow == "p":
-                                self._paused = False
-                                self.add_log("[INFO]", "Resumed download")
-                                self.refresh(force=True)
-                                break
-                            elif plow == "s":
-                                self._paused = False
-                                self.add_log("[SKIP]", "Skipping current item ([S] pressed)...")
-                                self.refresh(force=True)
-                                raise SkipItemRequested("Skipped by user hotkey [S]")
-                            elif plow == "o":
-                                self.open_output_folder()
-                            elif pch == "\x03":
-                                self._paused = False
-                                raise KeyboardInterrupt()
+            self._dispatch_key_token(ch, raise_on_skip=raise_on_skip)
+
+    def _poll_posix_keys(self, raise_on_skip: bool = True) -> None:
+        """Drain pending POSIX stdin key events without blocking."""
+        while True:
+            tok = _read_posix_char_nonblocking()
+            if tok is None:
+                break
+            self._dispatch_key_token(tok, raise_on_skip=raise_on_skip)
+
+    def _poll_bg_keys(self) -> None:
+        """Thread-safe non-blocking key poll used by both main hook and background heartbeat."""
+        if not sys.stdin.isatty():
+            return
+        with self._key_lock:
+            if os.name == "nt":
+                self._poll_windows_keys(raise_on_skip=False)
+            elif os.name == "posix":
+                self._poll_posix_keys(raise_on_skip=False)
+
+    def _background_loop(self) -> None:
+        """Background heartbeat keeping hotkeys and timer/ETA live during merges/stalls."""
+        last_heartbeat = time.time()
+        while not self._bg_stop_event.is_set() and self._running:
+            try:
+                self._poll_bg_keys()
+                now = time.time()
+                if now - last_heartbeat >= 0.5:
+                    self.refresh()
+                    last_heartbeat = now
+            except Exception:
+                pass
+            self._bg_stop_event.wait(0.12)
+
+    def _wait_while_paused(self) -> None:
+        """Hold main download thread while paused while keeping UI keys responsive."""
+        while self._paused and self._running:
+            time.sleep(0.1)
+            if self._skip_current:
+                self._trigger_skip(raise_exc=True)
+            if not sys.stdin.isatty():
+                continue
+            with self._key_lock:
+                if os.name == "nt":
+                    self._poll_windows_keys(raise_on_skip=True)
+                elif os.name == "posix":
+                    self._poll_posix_keys(raise_on_skip=True)
+
+    def poll_live_keys(self):
+        """Non-blocking hotkey handler for [P] Pause, [S] Skip, [O] Open, [Up/Down] Scroll."""
+        if self._skip_current:
+            self._trigger_skip(raise_exc=True)
+
+        if sys.stdin.isatty():
+            with self._key_lock:
+                if os.name == "nt":
+                    self._poll_windows_keys(raise_on_skip=True)
+                elif os.name == "posix":
+                    self._poll_posix_keys(raise_on_skip=True)
+
+        if self._paused:
+            self._wait_while_paused()
 
     def init_queue(self, urls_or_titles: list):
         with self._lock:
@@ -305,12 +510,17 @@ class RichLiveDownloadDashboard:
     def add_log(self, tag: str, message: str):
         with self._lock:
             self._logs.append((tag, message))
-            if len(self._logs) > 3:
+            if len(self._logs) > MAX_LOG_HISTORY:
                 self._logs.pop(0)
+            if self._log_offset > 0:
+                view_sz = self._log_view_size()
+                max_offset = max(0, len(self._logs) - view_sz)
+                self._log_offset = min(max_offset, self._log_offset + 1)
 
     def start(self):
         with self._lock:
             self._running = True
+            self._log_offset = 0
             if not self._batch_start_time:
                 self._batch_start_time = time.time()
             if sys.stdout.isatty() and self._orig_print is None:
@@ -332,34 +542,61 @@ class RichLiveDownloadDashboard:
                             parts.append(str(a))
                     clean = re.sub(r"\[/?[a-zA-Z0-9_ #]+\]", "", " ".join(parts)).strip()
                     if clean and not clean.startswith("===") and not clean.startswith("---"):
-                        tag = "[INFO]"
-                        if "[OK]" in clean or "[+]" in clean:
-                            tag = "[OK]"
-                        elif "[-]" in clean or "[ERROR]" in clean or "error" in clean.lower() or "failed" in clean.lower():
-                            tag = "[FAIL]"
-                        elif "[!]" in clean or "[WARN]" in clean or "warning" in clean.lower():
-                            tag = "[WARN]"
-                        elif "[SKIPPED]" in clean or "[>>]" in clean:
-                            tag = "[SKIP]"
+                        tag = _classify_log_tag(clean)
                         clean_msg = re.sub(r"^(\[[^\]]+\]\s*)+", "", clean).strip()
                         self.add_log(tag, clean_msg or clean)
                         self.refresh()
                     return
                 self.console.print = _intercept_print
+            if sys.stdout.isatty() and sys.stdin.isatty() and self._bg_thread is None:
+                if os.name == "posix":
+                    try:
+                        import termios
+                        import tty
+                        fd = sys.stdin.fileno()
+                        self._posix_orig_termios = termios.tcgetattr(fd)
+                        tty.setcbreak(fd)
+                    except Exception:
+                        self._posix_orig_termios = None
+                self._bg_stop_event.clear()
+                self._bg_thread = threading.Thread(
+                    target=self._background_loop,
+                    name="haustus-dashboard-bg",
+                    daemon=True,
+                )
+                self._bg_thread.start()
 
     def stop(self):
         with self._lock:
             self._running = False
+            self._bg_stop_event.set()
             self._paused = False
             self._skip_current = False
+            bg_thread = self._bg_thread
+            self._bg_thread = None
+            posix_orig = self._posix_orig_termios
+            self._posix_orig_termios = None
+            set_last_session_logs(self._logs)
             if self._orig_print is not None:
                 self.console.print = self._orig_print
                 self._orig_print = None
             if self._last_lines > 0 and sys.stdout.isatty():
-                sys.stdout.write(f"\033[{self._last_lines}F\033[0J")
+                up = max(0, min(self._last_lines - 1, max(0, self.console.height - 1)))
+                erase_seq = f"\033[{up}F\r\033[0J" if up > 0 else "\r\033[0J"
+                sys.stdout.write(erase_seq)
                 sys.stdout.flush()
                 self._last_lines = 0
+                self._last_size = (0, 0)
             self._progress = None
+
+        if bg_thread is not None and bg_thread.is_alive():
+            bg_thread.join(timeout=0.5)
+        if posix_orig is not None and os.name == "posix":
+            try:
+                import termios
+                termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, posix_orig)
+            except Exception:
+                pass
 
     def __enter__(self):
         self.start()
@@ -565,6 +802,7 @@ class RichLiveDownloadDashboard:
             return
 
         with self._lock:
+            cur_size = (self.console.width, self.console.height)
             screen = self._build_screen()
             self._in_capture = True
             try:
@@ -572,22 +810,28 @@ class RichLiveDownloadDashboard:
                     self.console.print(screen)
             finally:
                 self._in_capture = False
-            rendered_text = cap.get()
-            lines = rendered_text.count("\n")
+            rendered_text = cap.get().rstrip("\n")
+            lines = (rendered_text.count("\n") + 1) if rendered_text else 0
 
-            if self._last_lines > 0:
-                out_buf = f"\033[{self._last_lines}F\033[0J" + rendered_text
+            if self._last_lines > 0 and cur_size != self._last_size:
+                out_buf = "\033[2J\033[H" + rendered_text
+            elif self._last_lines > 0:
+                up = max(0, min(self._last_lines - 1, max(0, cur_size[1] - 1)))
+                out_buf = (f"\033[{up}F\r\033[0J" if up > 0 else "\r\033[0J") + rendered_text
             else:
                 out_buf = rendered_text
 
             sys.stdout.write(out_buf)
             sys.stdout.flush()
             self._last_lines = lines
+            self._last_size = cur_size
             self._last_render_time = now
 
     def _build_screen(self):
         w = self.console.width
+        h = self.console.height
         is_narrow = (w < 76)
+        is_short = (h < 25)
         b_box = BOX_STYLES["normal"]
 
         head_table = Table.grid(expand=True)
@@ -650,7 +894,8 @@ class RichLiveDownloadDashboard:
         plat_lbl = self._platform or ""
         info_t = Text.assemble((f"{mode_tag} ", f"bold {A7_BRASS}"), (f"{q_lbl}  ", f"{A7_SIGNAL}"), (plat_lbl, f"dim {A7_MUTED}"))
         c_table.add_row(info_t)
-        c_table.add_row("")
+        if not is_short:
+            c_table.add_row("")
 
         item_bar_w = 20 if not is_narrow else max(16, w - 20)
         c_table.add_row(make_progress_bar(self._percent, width=item_bar_w))
@@ -658,17 +903,17 @@ class RichLiveDownloadDashboard:
         if tot > 1 and getattr(self, "_batch_eta_str", "--:--") != "--:--":
             metrics_t = Text.assemble(
                 ("Speed  ", f"dim {A7_MUTED}"),
-                (f"{self._speed_str:<9}", f"bold {A7_TEXT}"),
-                ("ETA ", f"dim {A7_MUTED}"),
-                (f"{self._eta_str:<6}", f"bold {A7_TEXT}"),
-                ("Total ETA ", f"dim {A7_MUTED}"),
+                (f"{self._speed_str:<11}", f"bold {A7_TEXT}"),
+                ("  ETA ", f"dim {A7_MUTED}"),
+                (f"{self._eta_str:<7}", f"bold {A7_TEXT}"),
+                ("  Total ETA ", f"dim {A7_MUTED}"),
                 (self._batch_eta_str, f"bold {A7_SIGNAL}")
             )
         else:
             metrics_t = Text.assemble(
                 ("Speed  ", f"dim {A7_MUTED}"),
                 (f"{self._speed_str:<12}", f"bold {A7_TEXT}"),
-                ("ETA   ", f"dim {A7_MUTED}"),
+                ("  ETA   ", f"dim {A7_MUTED}"),
                 (self._eta_str, f"bold {A7_TEXT}")
             )
         c_table.add_row(metrics_t)
@@ -681,12 +926,13 @@ class RichLiveDownloadDashboard:
         x_mg = "x" if stg in ("merge", "tag", "done") else " "
         x_tg = "x" if stg in ("tag", "done") else " "
 
+        merge_sep = " Merge  " if (is_short and w >= 86) else " Merge\n       "
         stage_t = Text.assemble(
             ("Stage  ", f"dim {A7_MUTED}"),
             (f"[{x_dl}]", f"bold {A7_OK}" if x_dl == "x" else f"dim {A7_MUTED}"),
             (" Download ", f"{A7_TEXT}" if x_dl == "x" else f"dim {A7_MUTED}"),
             (f"[{x_mg}]", f"bold {A7_OK}" if x_mg == "x" else f"dim {A7_MUTED}"),
-            (" Merge\n       ", f"{A7_TEXT}" if x_mg == "x" else f"dim {A7_MUTED}"),
+            (merge_sep, f"{A7_TEXT}" if x_mg == "x" else f"dim {A7_MUTED}"),
             (f"[{x_tg}]", f"bold {A7_OK}" if x_tg == "x" else f"dim {A7_MUTED}"),
             (" Tag", f"{A7_TEXT}" if x_tg == "x" else f"dim {A7_MUTED}")
         )
@@ -705,7 +951,7 @@ class RichLiveDownloadDashboard:
             q_table = Table.grid(expand=True, padding=(0, 0))
             q_table.add_column(ratio=1)
 
-            visible_count = 8
+            visible_count = 8 if not is_short else max(4, min(8, h - 18))
             q_len = len(self._queue)
             cur_q_idx = max(0, min(q_len - 1, cur - 1)) if q_len > 0 else 0
             start_q = max(0, min(cur_q_idx - 3, q_len - visible_count))
@@ -759,10 +1005,22 @@ class RichLiveDownloadDashboard:
         else:
             mid_grid = p_current
 
+        log_view_sz = self._log_view_size(h)
         log_table = Table.grid(expand=True, padding=(0, 0))
         log_table.add_column(ratio=1)
-        disp_logs = self._logs[-3:] if self._logs else [("[INFO]", "Ready to process stream")]
-        while len(disp_logs) < 3:
+        total_logs = len(self._logs)
+        if total_logs == 0:
+            disp_logs = [("[INFO]", "Ready to process stream")]
+            log_title = "LOG"
+        else:
+            disp_logs, s_idx, e_idx = self._get_visible_logs(log_view_sz)
+            if total_logs > log_view_sz:
+                mode_lbl = "LIVE" if self._log_offset == 0 else "SCROLLED · End: Latest"
+                log_title = f"LOG  [{s_idx}-{e_idx}/{total_logs} · {mode_lbl}]"
+            else:
+                log_title = f"LOG  [{total_logs}]"
+
+        while len(disp_logs) < log_view_sz:
             disp_logs.insert(0, ("", ""))
         for tag, msg in disp_logs:
             if not tag and not msg:
@@ -771,7 +1029,7 @@ class RichLiveDownloadDashboard:
             lt = Text()
             tag_style = f"bold {A7_OK}" if "OK" in tag or "DONE" in tag else (f"bold {A7_DANGER}" if "FAIL" in tag else (f"bold {A7_SIGNAL}" if "WARN" in tag else f"bold {A7_BRASS}"))
             lt.append(f"{tag:<7} ", style=tag_style)
-            max_log_len = w - 16
+            max_log_len = max(16, w - 16)
             if len(msg) > max_log_len:
                 msg = msg[:max_log_len - 3] + "..."
             lt.append(msg, style=f"dim {A7_TEXT}")
@@ -779,15 +1037,20 @@ class RichLiveDownloadDashboard:
 
         p_log = Panel(
             log_table,
-            title="LOG",
+            title=log_title,
             title_align="left",
             box=b_box,
             border_style=A7_SIGNAL,
             padding=(0, 1)
         )
 
+        foot_txt = (
+            "[P] Pause  [S] Skip  [O] Open  [Up/Down] Scroll Log  [Ctrl+C] Stop after current item"
+            if w >= 90
+            else "[P] Pause [S] Skip [O] Open [Up/Down] Log [Ctrl+C] Stop after current item"
+        )
         p_foot = Panel(
-            Text("[P] Pause/Resume  [S] Skip Item  [O] Open Folder  [Ctrl+C] Stop after current item", style=f"dim {A7_MUTED}"),
+            Text(foot_txt, style=f"dim {A7_MUTED}"),
             box=b_box,
             border_style=A7_HAIRLINE,
             padding=(0, 1)
