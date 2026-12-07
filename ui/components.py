@@ -19,6 +19,7 @@ from core.constants import (
     A7_SIGNAL,
     A7_TEXT,
 )
+from core.ui_bridge import register_ui_handlers
 from ui.theme import (
     BOX_STYLES,
     PLATFORMS_REGISTRY,
@@ -809,3 +810,9 @@ def ask_input(prompt_text: str, default: str = "") -> str | None:
                     sys.stdout.flush()
         finally:
             termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+
+
+register_ui_handlers(
+    selector=lambda *a, **kw: interactive_select(*a, **kw),
+    prompter=lambda *a, **kw: ask_input(*a, **kw),
+)

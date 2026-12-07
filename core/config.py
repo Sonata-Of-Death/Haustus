@@ -72,6 +72,14 @@ class ConfigManager:
             "archive_bulk_mode": "always",       # "always" [default] | "disabled" | "prompt"
             "archive_single_mode": "disabled",   # "disabled" [default] | "always" | "prompt"
             "archive_missing_policy": "prompt",  # "prompt" [default] | "skip" | "redownload"
+            "organize_mode": "flat",             # "flat" [default] | "by_platform" | "by_platform_and_creator"
+            "sponsorblock_mode": "disabled",     # "disabled" [default] | "sponsors_only" | "all_non_music"
+            "preferred_audio_lang": None,        # None [default] | ISO code e.g. "en", "ar", "ja"
+            "preferred_sub_langs": ["en.*", "ar.*"],
+            "clipboard_watcher_enabled": False,
+            "clipboard_watcher_mode": "queue",   # "queue" [default] | "auto"
+            "clipboard_watcher_scope": "platforms_11",  # "platforms_11" [default] | "all_urls"
+            "clipboard_watcher_bell": False,
             "cookies": {
                 "instagram": {"profiles": [], "default": None},
                 "tiktok": {"profiles": [], "default": None},
@@ -378,6 +386,108 @@ class ConfigManager:
         if policy in ("prompt", "skip", "redownload"):
             self.data["archive_missing_policy"] = policy
             self.save()
+
+    def get_organize_mode(self) -> str:
+        """Get destination directory organization mode."""
+        val = self.data.get("organize_mode", "flat")
+        if val not in ("flat", "by_platform", "by_platform_and_creator"):
+            val = "flat"
+        return val
+
+    def set_organize_mode(self, mode: str) -> None:
+        """Set destination directory organization mode."""
+        if mode in ("flat", "by_platform", "by_platform_and_creator"):
+            self.data["organize_mode"] = mode
+            self.save()
+
+    def get_sponsorblock_mode(self) -> str:
+        """Get SponsorBlock segment skipping mode."""
+        val = self.data.get("sponsorblock_mode", "disabled")
+        if val not in ("disabled", "sponsors_only", "all_non_music"):
+            val = "disabled"
+        return val
+
+    def set_sponsorblock_mode(self, mode: str) -> None:
+        """Set SponsorBlock segment skipping mode."""
+        if mode in ("disabled", "sponsors_only", "all_non_music"):
+            self.data["sponsorblock_mode"] = mode
+            self.save()
+
+    def get_preferred_audio_lang(self) -> Optional[str]:
+        """Get preferred audio track ISO language code, or None for default."""
+        val = self.data.get("preferred_audio_lang")
+        if not val or not isinstance(val, str):
+            return None
+        cleaned = val.strip().lower()
+        return cleaned if cleaned else None
+
+    def set_preferred_audio_lang(self, lang: Optional[str]) -> None:
+        """Set preferred audio track ISO language code, or None for default."""
+        if lang is None or not str(lang).strip() or str(lang).strip().lower() in ("none", "auto", "default"):
+            self.data["preferred_audio_lang"] = None
+        else:
+            self.data["preferred_audio_lang"] = str(lang).strip().lower()
+        self.save()
+
+    def get_preferred_sub_langs(self) -> List[str]:
+        """Get preferred subtitle language patterns."""
+        val = self.data.get("preferred_sub_langs")
+        if isinstance(val, list):
+            cleaned = [str(item).strip() for item in val if str(item).strip()]
+            if cleaned:
+                return cleaned
+        return ["en.*", "ar.*"]
+
+    def set_preferred_sub_langs(self, langs: List[str]) -> None:
+        """Set preferred subtitle language patterns."""
+        if isinstance(langs, list):
+            cleaned = [str(item).strip() for item in langs if str(item).strip()]
+            self.data["preferred_sub_langs"] = cleaned if cleaned else ["en.*", "ar.*"]
+            self.save()
+
+    def get_clipboard_watcher_enabled(self) -> bool:
+        """Return whether clipboard watcher is enabled."""
+        return bool(self.data.get("clipboard_watcher_enabled", False))
+
+    def set_clipboard_watcher_enabled(self, enabled: bool) -> None:
+        """Enable or disable clipboard watcher."""
+        self.data["clipboard_watcher_enabled"] = bool(enabled)
+        self.save()
+
+    def get_clipboard_watcher_mode(self) -> str:
+        """Get clipboard watcher intake mode ('queue' or 'auto')."""
+        val = self.data.get("clipboard_watcher_mode", "queue")
+        if val not in ("queue", "auto"):
+            val = "queue"
+        return val
+
+    def set_clipboard_watcher_mode(self, mode: str) -> None:
+        """Set clipboard watcher intake mode ('queue' or 'auto')."""
+        if mode in ("queue", "auto"):
+            self.data["clipboard_watcher_mode"] = mode
+            self.save()
+
+    def get_clipboard_watcher_scope(self) -> str:
+        """Get clipboard watcher URL scope ('platforms_11' or 'all_urls')."""
+        val = self.data.get("clipboard_watcher_scope", "platforms_11")
+        if val not in ("platforms_11", "all_urls"):
+            val = "platforms_11"
+        return val
+
+    def set_clipboard_watcher_scope(self, scope: str) -> None:
+        """Set clipboard watcher URL scope ('platforms_11' or 'all_urls')."""
+        if scope in ("platforms_11", "all_urls"):
+            self.data["clipboard_watcher_scope"] = scope
+            self.save()
+
+    def get_clipboard_watcher_bell(self) -> bool:
+        """Return whether clipboard watcher rings terminal bell on match."""
+        return bool(self.data.get("clipboard_watcher_bell", False))
+
+    def set_clipboard_watcher_bell(self, bell: bool) -> None:
+        """Enable or disable clipboard watcher terminal bell."""
+        self.data["clipboard_watcher_bell"] = bool(bell)
+        self.save()
 
     def _norm_plat(self, platform: str) -> str:
         p = platform.lower().strip()

@@ -24,12 +24,25 @@ _check_started = False
 
 
 def get_current_version() -> str:
-    """Return installed haustus version or fallback baseline."""
+    """Return active haustus version from local pyproject.toml or installed metadata."""
+    is_installed_pkg = any(seg in os.path.abspath(__file__).lower() for seg in ("site-packages", "dist-packages"))
+    pyproject_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "pyproject.toml",
+    )
+    if not is_installed_pkg and os.path.isfile(pyproject_path):
+        try:
+            with open(pyproject_path, "r", encoding="utf-8") as f:
+                match = re.search(r'^version\s*=\s*"([^"]+)"', f.read(), re.MULTILINE)
+            if match:
+                return match.group(1)
+        except OSError:
+            pass
     try:
         return importlib.metadata.version("haustus")
     except Exception:
         logger.debug("Suppressed error reading installed version", exc_info=True)
-        return "1.1.0"
+        return "1.2.0"
 
 
 def _parse_version(v: str) -> tuple[int, ...]:

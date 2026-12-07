@@ -78,6 +78,9 @@ def configure_logging(debug: bool = False) -> logging.Logger:
         except OSError:
             pass
 
+    if is_debug:
+        logger.debug("Debug logging enabled (level=DEBUG)")
+
     return logger
 
 

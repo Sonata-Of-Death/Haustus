@@ -4,6 +4,7 @@ import json
 import os
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 
 import requests
@@ -88,7 +89,7 @@ def download_reddit_gallery(
     except Exception:
         pass
 
-    saved_count = 0
+    image_tasks: list[tuple[int, str, str, str]] = []
     for idx, mid in enumerate(ordered_media_ids, 1):
         m_info = media_meta.get(mid, {})
         img_url = None
@@ -114,6 +115,27 @@ def download_reddit_gallery(
 
         img_filename = f"{idx:02d}_{mid}.{ext}"
         save_path = os.path.join(gallery_dir, img_filename)
+        image_tasks.append((idx, img_filename, img_url, save_path))
+
+    saved_count = 0
+    if len(image_tasks) > 1:
+        total_imgs = len(ordered_media_ids)
+        console.print(f"    [>] Downloading {len(image_tasks)} gallery images in parallel...")
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            futures = {
+                executor.submit(download_file, img_url, save_path, session): (idx, img_filename)
+                for idx, img_filename, img_url, save_path in image_tasks
+            }
+            for fut in as_completed(futures):
+                idx, img_filename = futures[fut]
+                try:
+                    if fut.result():
+                        saved_count += 1
+                        console.print(f"    [>] [{idx}/{total_imgs}] Saved gallery image {img_filename}")
+                except Exception:
+                    pass
+    elif image_tasks:
+        idx, img_filename, img_url, save_path = image_tasks[0]
         console.print(f"    [>] [{idx}/{len(ordered_media_ids)}] Downloading gallery image {img_filename}...")
         if download_file(img_url, save_path, session):
             saved_count += 1

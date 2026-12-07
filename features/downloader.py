@@ -9,8 +9,10 @@ from pathlib import Path
 import requests
 import yt_dlp
 from requests.adapters import HTTPAdapter
+from rich.table import Table
 
 from core.archive import (
+    _PLATFORM_FOLDER_NAMES,
     DEFAULT_OUTPUT_DIR,
     HISTORY_FILE,
     RESULT_DOWNLOADED,
@@ -26,7 +28,9 @@ from core.archive import (
     remove_many_from_failed_urls,
     reset_missing_decision_cache,
     resolve_archive_policy,
+    resolve_organized_dir,
 )
+from core.constants import A7_BRASS, A7_OK, A7_SIGNAL, A7_TEXT
 from core.cookies import (
     get_effective_facebook_cookie_file,
     get_effective_instagram_cookie_file,
@@ -42,6 +46,7 @@ from core.cookies import (
     load_cookie_jar,
 )
 from core.instances import config_mgr, media_maestro
+from core.logging_utils import get_logger
 from core.resilience import SessionCheckpointLedger
 from core.urls import (
     is_facebook_url,
@@ -58,6 +63,7 @@ from core.urls import (
 )
 from core.ytdl_format import (
     apply_resilient_ytdl_defaults,
+    get_sponsorblock_postprocessors,
     get_ydl_format,
 )
 from platforms.facebook import (
@@ -102,7 +108,139 @@ from ui.dashboard import (
     interruptible_sleep,
 )
 from ui.quality import parse_time_range, resolve_embed_metadata
-from ui.theme import FFMPEG_EXE, console, print_summary_table
+from ui.theme import BOX_STYLES, FFMPEG_EXE, console, print_summary_table
+
+logger = get_logger(__name__)
+
+
+def _detect_url_platform(url: str) -> str:
+    """Classify URL into one of the 11 core platform IDs or 'generic'."""
+    checks = (
+        ("youtube", is_youtube_url),
+        ("instagram", is_instagram_url),
+        ("tiktok", is_tiktok_url),
+        ("x", is_x_url),
+        ("soundcloud", is_soundcloud_url),
+        ("reddit", is_reddit_url),
+        ("facebook", is_facebook_url),
+        ("pinterest", is_pinterest_url),
+        ("twitch", is_twitch_url),
+        ("threads", is_threads_url),
+        ("spotify", is_spotify_url),
+    )
+    for plat_id, fn in checks:
+        if fn(url):
+            return plat_id
+    return "generic"
+
+
+def _resolve_ydl_outtmpl(abs_output_dir: str, platform: str | None, organize_mode: str) -> str:
+    """Build yt-dlp outtmpl honoring the active organize_mode."""
+    plat_key = "Media" if (not platform or platform == "generic") else platform
+    if organize_mode == "by_platform":
+        plat_dir = resolve_organized_dir(abs_output_dir, plat_key, mode="by_platform")
+        return os.path.join(plat_dir, "%(title)s [%(id)s].%(ext)s")
+    if organize_mode == "by_platform_and_creator":
+        plat_dir = resolve_organized_dir(abs_output_dir, plat_key, mode="by_platform")
+        return os.path.join(plat_dir, "%(uploader,channel,creator|Unknown).60B", "%(title)s [%(id)s].%(ext)s")
+    return os.path.join(abs_output_dir, "%(title)s [%(id)s].%(ext)s")
+
+
+def _run_dry_run_preview(
+    cleaned_urls: list[str],
+    output_dir: str,
+    mode: str,
+    use_archive: bool | None,
+    initial_skipped: int,
+) -> tuple[int, int, int]:
+    """Preview archive status and pending counts by platform without network or disk writes."""
+    abs_output_dir = os.path.abspath(output_dir)
+    archive_path = os.path.join(abs_output_dir, HISTORY_FILE)
+    archive_set = get_archive_set(archive_path) if use_archive is not False else set()
+    organize_mode = config_mgr.get_organize_mode()
+    dir_indexes: dict[str, DirectoryIndex] = {}
+
+    def _get_index(target_dir: str) -> DirectoryIndex | None:
+        if not os.path.isdir(target_dir):
+            return None
+        if target_dir not in dir_indexes:
+            dir_indexes[target_dir] = DirectoryIndex(target_dir)
+        return dir_indexes[target_dir]
+
+    stats: dict[str, dict[str, int]] = {}
+    archived_count = 0
+
+    for u in cleaned_urls:
+        ext_plat, iid = extract_url_item_id(u)
+        plat_id = ext_plat or _detect_url_platform(u)
+        plat_display = _PLATFORM_FOLDER_NAMES.get(plat_id, "Generic" if plat_id == "generic" else plat_id.title())
+        bucket = stats.setdefault(plat_display, {"archived": 0, "pending": 0})
+
+        already = False
+        if archive_set and iid:
+            candidate_dirs = [abs_output_dir]
+            if organize_mode != "flat":
+                plat_dir = resolve_organized_dir(abs_output_dir, plat_id, mode="by_platform")
+                if plat_dir not in candidate_dirs:
+                    candidate_dirs.append(plat_dir)
+            for c_dir in candidate_dirs:
+                c_idx = _get_index(c_dir)
+                if c_idx is not None and is_archived(
+                    archive_set,
+                    iid,
+                    plat_id,
+                    output_dir=c_dir,
+                    mode=mode,
+                    prompt_missing=False,
+                    dir_index=c_idx,
+                ):
+                    already = True
+                    break
+
+        if already:
+            bucket["archived"] += 1
+            archived_count += 1
+        else:
+            bucket["pending"] += 1
+
+    total_urls = len(cleaned_urls)
+    pending_total = total_urls - archived_count
+    skipped_total = initial_skipped + archived_count
+
+    table = Table(
+        title=f"[bold {A7_SIGNAL}]DRY-RUN BATCH PREVIEW[/bold {A7_SIGNAL}]",
+        box=BOX_STYLES["normal"],
+        border_style=A7_SIGNAL,
+        header_style=f"bold {A7_BRASS}",
+    )
+    table.add_column("Platform", style=f"bold {A7_TEXT}")
+    table.add_column("Archived (Disk)", justify="right", style=f"bold {A7_OK}")
+    table.add_column("Pending", justify="right", style=f"bold {A7_SIGNAL}")
+    table.add_column("Total", justify="right", style=f"{A7_TEXT}")
+
+    for plat_name in sorted(stats.keys()):
+        row = stats[plat_name]
+        row_total = row["archived"] + row["pending"]
+        table.add_row(plat_name, str(row["archived"]), str(row["pending"]), str(row_total))
+
+    table.add_section()
+    table.add_row("TOTAL", str(archived_count), str(pending_total), str(total_urls))
+
+    console.print()
+    console.print(f"[dim][DRY-RUN] Destination:[/dim] [bold white]{abs_output_dir}[/bold white]")
+    console.print(table)
+    console.print(
+        f"[bold {A7_OK}][DRY-RUN] Total: {total_urls} | Already Archived: {archived_count} | Pending: {pending_total} (0 downloads performed)[/bold {A7_OK}]"
+    )
+    console.print()
+    logger.debug(
+        "Dry-run preview completed: total=%d archived=%d pending=%d output_dir=%s",
+        total_urls,
+        archived_count,
+        pending_total,
+        abs_output_dir,
+    )
+    return (0, skipped_total, 0)
 
 
 def download_urls(
@@ -127,6 +265,8 @@ def download_urls(
     subtitles: bool = False,
     initial_skipped: int = 0,
     use_checkpoint: bool = True,
+    sponsorblock: str = None,
+    dry_run: bool = False,
 ):
     """Batch download URLs across all platforms."""
     cleaned_urls = [u.strip() for u in urls if u.strip() and not u.strip().startswith("#")]
@@ -143,6 +283,9 @@ def download_urls(
             return (0, 0, initial_skipped)
         console.print("[bold red][!] No valid URLs provided for download.[/bold red]")
         return (0, 0, 0)
+
+    if dry_run:
+        return _run_dry_run_preview(cleaned_urls, output_dir, mode, use_archive, initial_skipped)
 
     if embed_metadata is None:
         embed_metadata = resolve_embed_metadata()
@@ -217,13 +360,23 @@ def download_urls(
         if cj:
             console.print(f"[bold green][OK] Loaded cookies from:[/bold green] [dim]{cookie_file}[/dim]")
 
+    audio_lang = config_mgr.get_preferred_audio_lang()
     fmt_str, pps = get_ydl_format(
         mode=mode, video_quality=video_quality,
         audio_format=audio_format, audio_quality=audio_quality,
-        embed_metadata=embed_metadata
+        embed_metadata=embed_metadata,
+        audio_lang=audio_lang,
     )
+    sb_mode = sponsorblock if sponsorblock is not None else config_mgr.get_sponsorblock_mode()
+    sb_pps = get_sponsorblock_postprocessors(sb_mode)
+    if sb_pps:
+        pps = list(pps) + sb_pps
+        console.print(f"[dim][SPONSORBLOCK] Mode active: {sb_mode}[/dim]")
+
+    organize_mode = config_mgr.get_organize_mode()
     abs_output_dir = os.path.abspath(output_dir)
     os.makedirs(abs_output_dir, exist_ok=True)
+    initial_plat = _detect_url_platform(cleaned_urls[0]) if cleaned_urls else "Media"
 
     ydl_opts = {
         "format": fmt_str,
@@ -232,7 +385,7 @@ def download_urls(
         "quiet": True,
         "no_warnings": True,
         "noprogress": True,
-        "outtmpl": os.path.join(abs_output_dir, "%(title)s [%(id)s].%(ext)s"),
+        "outtmpl": _resolve_ydl_outtmpl(abs_output_dir, initial_plat, organize_mode),
         "paths": {"temp": abs_output_dir},
         "remote_components": ["ejs:github"],
         "js_runtimes": {"node": {}},
@@ -247,6 +400,9 @@ def download_urls(
     }
 
     ydl_opts["_embed_metadata"] = embed_metadata
+    ydl_opts["_audio_lang"] = audio_lang
+    ydl_opts["_sponsorblock_pps"] = sb_pps
+    ydl_opts["_organize_mode"] = organize_mode
     if embed_metadata:
         ydl_opts["writethumbnail"] = True
 
@@ -263,7 +419,7 @@ def download_urls(
         console.print("[bold cyan][SUBTITLES] Auto-downloading & embedding subtitles (.srt/.vtt) active[/bold cyan]")
         ydl_opts["writesubtitles"] = True
         ydl_opts["writeautomaticsub"] = True
-        ydl_opts["subtitleslangs"] = ["en.*", "ar.*", "all"]
+        ydl_opts["subtitleslangs"] = config_mgr.get_preferred_sub_langs()
         ydl_opts["subtitlesformat"] = "srt/vtt/best"
         if mode == "video":
             pps = list(pps) + [{"key": "FFmpegEmbedSubtitle"}]
@@ -420,14 +576,33 @@ def download_urls(
                     break
 
                 plat, item_id = extract_url_item_id(url)
-                plat_name = plat.capitalize() if plat else "Media"
+                detected_plat = plat or _detect_url_platform(url)
+                plat_name = detected_plat.capitalize() if detected_plat != "generic" else "Media"
                 display_name = f"{plat_name} {item_id}" if item_id else url
+
+                if organize_mode in ("by_platform", "by_platform_and_creator"):
+                    item_output_dir = resolve_organized_dir(
+                        abs_output_dir,
+                        "Media" if detected_plat == "generic" else detected_plat,
+                        mode="by_platform",
+                    )
+                    os.makedirs(item_output_dir, exist_ok=True)
+                    abs_item_output_dir = item_output_dir
+                    tmpl = _resolve_ydl_outtmpl(abs_output_dir, detected_plat, organize_mode)
+                    if isinstance(ydl.params, dict):
+                        if isinstance(ydl.params.get("outtmpl"), dict):
+                            ydl.params["outtmpl"]["default"] = tmpl
+                        else:
+                            ydl.params["outtmpl"] = tmpl
+                else:
+                    item_output_dir = output_dir
+                    abs_item_output_dir = abs_output_dir
 
                 dashboard.set_batch(current=index, total=len(cleaned_urls), done=successful, skip=skipped, fail=failed)
                 dashboard.start_item(index, title=display_name, platform=plat_name, mode=mode.upper(), quality=video_quality)
 
                 # Check shortcode early to avoid network call.
-                if item_id and is_archived(archive_set, item_id, plat or "media", output_dir=output_dir, mode=mode):
+                if item_id and is_archived(archive_set, item_id, plat or "media", output_dir=item_output_dir, mode=mode):
                     if not sys.stdout.isatty():
                         console.print(f"[bold blue]  [>>] [SKIPPED] Already downloaded & verified on disk ({plat.title() if plat else 'Media'} ID: {item_id})[/bold blue]")
                     skipped += 1
@@ -457,7 +632,7 @@ def download_urls(
 
                         if is_youtube_url(url):
                             status, s_dl, s_skip, s_fail = process_youtube_url(
-                                url, output_dir, ydl, archive_path, archive_set,
+                                url, item_output_dir, ydl, archive_path, archive_set,
                                 mode=mode, video_quality=video_quality,
                                 audio_format=audio_format, audio_quality=audio_quality,
                                 delay=delay, smart_filters=smart_filters,
@@ -488,7 +663,7 @@ def download_urls(
                                     if entry_url:
                                         console.print(f"[dim]--- TikTok Profile Item [{p_idx}/{len(entries)}] ---[/dim]")
                                         res = process_tiktok_post(
-                                            entry_url, output_dir, ydl, session, archive_path, archive_set,
+                                            entry_url, item_output_dir, ydl, session, archive_path, archive_set,
                                             mode=mode, video_quality=video_quality,
                                             audio_format=audio_format, audio_quality=audio_quality
                                         )
@@ -509,7 +684,7 @@ def download_urls(
                                 break
                             else:
                                 res = process_tiktok_post(
-                                    url, output_dir, ydl, session, archive_path, archive_set,
+                                    url, item_output_dir, ydl, session, archive_path, archive_set,
                                     mode=mode, video_quality=video_quality,
                                     audio_format=audio_format, audio_quality=audio_quality
                                 )
@@ -528,7 +703,7 @@ def download_urls(
 
                             if is_single_post:
                                 res = process_instagram_post(
-                                    info, output_dir, ydl, session, archive_path, archive_set,
+                                    info, item_output_dir, ydl, session, archive_path, archive_set,
                                     mode=mode, video_quality=video_quality,
                                     audio_format=audio_format, audio_quality=audio_quality
                                 )
@@ -550,7 +725,7 @@ def download_urls(
                                         continue
                                     console.print(f"[dim]--- Instagram Item [{p_idx}/{len(all_posts)}] ---[/dim]")
                                     res = process_instagram_post(
-                                        post_info, output_dir, ydl, session, archive_path, archive_set,
+                                        post_info, item_output_dir, ydl, session, archive_path, archive_set,
                                         mode=mode, video_quality=video_quality,
                                         audio_format=audio_format, audio_quality=audio_quality
                                     )
@@ -571,7 +746,7 @@ def download_urls(
                                 break
                             else:
                                 res = process_instagram_post(
-                                    info, output_dir, ydl, session, archive_path, archive_set,
+                                    info, item_output_dir, ydl, session, archive_path, archive_set,
                                     mode=mode, video_quality=video_quality,
                                     audio_format=audio_format, audio_quality=audio_quality
                                 )
@@ -583,7 +758,7 @@ def download_urls(
 
                         elif is_x_url(url):
                             res = process_x_post(
-                                url, output_dir, ydl, session, archive_path, archive_set,
+                                url, item_output_dir, ydl, session, archive_path, archive_set,
                                 mode=mode, video_quality=video_quality,
                                 audio_format=audio_format, audio_quality=audio_quality
                             )
@@ -595,7 +770,7 @@ def download_urls(
 
                         elif is_soundcloud_url(url):
                             res = process_soundcloud_item(
-                                url, output_dir, ydl, session, archive_path, archive_set,
+                                url, item_output_dir, ydl, session, archive_path, archive_set,
                                 mode=mode, audio_format=audio_format, audio_quality=audio_quality,
                                 delay=delay, smart_filters=smart_filters,
                                 dashboard=dashboard
@@ -608,7 +783,7 @@ def download_urls(
 
                         elif is_reddit_url(url):
                             res = process_reddit_post(
-                                url, output_dir, ydl, session, archive_path, archive_set,
+                                url, item_output_dir, ydl, session, archive_path, archive_set,
                                 mode=mode, video_quality=video_quality,
                                 audio_format=audio_format, audio_quality=audio_quality
                             )
@@ -620,7 +795,7 @@ def download_urls(
 
                         elif is_facebook_url(url):
                             res = process_facebook_item(
-                                url, output_dir, ydl, session, archive_path, archive_set,
+                                url, item_output_dir, ydl, session, archive_path, archive_set,
                                 mode=mode, video_quality=video_quality,
                                 audio_format=audio_format, audio_quality=audio_quality,
                                 delay=delay, smart_filters=smart_filters
@@ -633,7 +808,7 @@ def download_urls(
 
                         elif is_pinterest_url(url):
                             res = process_pinterest_pin(
-                                url, output_dir, ydl, session, archive_path, archive_set,
+                                url, item_output_dir, ydl, session, archive_path, archive_set,
                                 mode=mode, video_quality=video_quality,
                                 audio_format=audio_format, audio_quality=audio_quality,
                                 delay=delay, smart_filters=smart_filters
@@ -646,7 +821,7 @@ def download_urls(
 
                         elif is_twitch_url(url):
                             res = process_twitch_item(
-                                url, output_dir, ydl, session, archive_path, archive_set,
+                                url, item_output_dir, ydl, session, archive_path, archive_set,
                                 mode=mode, video_quality=video_quality,
                                 audio_format=audio_format, audio_quality=audio_quality,
                                 delay=delay, smart_filters=smart_filters
@@ -659,7 +834,7 @@ def download_urls(
 
                         elif is_threads_url(url):
                             res = process_threads_item(
-                                url, output_dir, ydl, session, archive_path, archive_set,
+                                url, item_output_dir, ydl, session, archive_path, archive_set,
                                 mode=mode, video_quality=video_quality,
                                 audio_format=audio_format, audio_quality=audio_quality,
                                 delay=delay, smart_filters=smart_filters
@@ -672,7 +847,7 @@ def download_urls(
 
                         elif is_spotify_url(url):
                             res = process_spotify_item(
-                                url, output_dir, ydl, session, archive_path, archive_set,
+                                url, item_output_dir, ydl, session, archive_path, archive_set,
                                 mode=mode, audio_format=audio_format, audio_quality=audio_quality,
                                 delay=delay, smart_filters=smart_filters,
                                 dashboard=dashboard
@@ -686,10 +861,10 @@ def download_urls(
                         else:
                             item_start_t = time.time()
                             ret = ydl.download([url])
-                            if ret == 0 and (check_disk_presence(abs_output_dir, item_id, min_mtime=item_start_t, mode=mode) or downloaded_files_batch):
+                            if ret == 0 and (check_disk_presence(abs_item_output_dir, item_id, min_mtime=item_start_t, mode=mode) or downloaded_files_batch):
                                 successful += 1
                             else:
-                                media_f = find_downloaded_media_file(abs_output_dir, item_id)
+                                media_f = find_downloaded_media_file(abs_item_output_dir, item_id)
                                 if media_f and os.path.isfile(media_f) and os.path.getsize(media_f) > 0:
                                     successful += 1
                             break

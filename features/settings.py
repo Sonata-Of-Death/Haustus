@@ -223,24 +223,113 @@ def manage_cookies_menu(cfg: ConfigManager):
                 show_cookie_tutorial(plat)
                 pause_prompt("Press [Enter] to return...")
 
+def _select_audio_language(cfg: ConfigManager) -> None:
+    """Prompt for preferred audio track language ISO code."""
+    opts = [
+        {"key": "1", "title": "Default / Auto (No Preference)", "desc": "Use platform default audio track", "value": None},
+        {"key": "2", "title": "English (en)", "desc": "Prefer English audio track when multi-audio exists", "value": "en"},
+        {"key": "3", "title": "Arabic (ar)", "desc": "Prefer Arabic audio track when multi-audio exists", "value": "ar"},
+        {"key": "4", "title": "Japanese (ja)", "desc": "Prefer Japanese audio track when multi-audio exists", "value": "ja"},
+        {"key": "5", "title": "Spanish (es)", "desc": "Prefer Spanish audio track when multi-audio exists", "value": "es"},
+        {"key": "6", "title": "French (fr)", "desc": "Prefer French audio track when multi-audio exists", "value": "fr"},
+        {"key": "7", "title": "Custom ISO Code", "desc": "Enter a custom ISO 639-1 code (e.g. de, ko, tr)", "value": "custom"},
+        {"key": "0", "title": "[BACK] Cancel", "desc": "Keep current setting", "value": "cancel"},
+    ]
+    pick = interactive_select(
+        "PREFERRED AUDIO LANGUAGE",
+        opts,
+        default_index=0,
+        border_style=A7_SIGNAL,
+        breadcrumb="Settings  >  Quality  >  Audio Language",
+    )
+    if pick == "cancel":
+        return
+    if pick == "custom":
+        raw = ask_input("[bold cyan]Enter ISO 639-1 language code (e.g. de, fr, ko)[/bold cyan]")
+        if raw and raw.strip():
+            cfg.set_preferred_audio_lang(raw.strip().lower())
+            console.print(f"[bold green][OK] Preferred audio language set to: {cfg.get_preferred_audio_lang()}[/bold green]")
+        return
+    cfg.set_preferred_audio_lang(pick)
+    console.print("[bold green][OK] Preferred audio language updated.[/bold green]")
+
+
+def _select_subtitle_languages(cfg: ConfigManager) -> None:
+    """Prompt for preferred subtitle language patterns."""
+    opts = [
+        {"key": "1", "title": "English + Arabic [en.*, ar.*] (Default)", "desc": "Download English and Arabic subtitles", "value": ["en.*", "ar.*"]},
+        {"key": "2", "title": "English Only [en.*]", "desc": "Download English subtitles only", "value": ["en.*"]},
+        {"key": "3", "title": "Arabic Only [ar.*]", "desc": "Download Arabic subtitles only", "value": ["ar.*"]},
+        {"key": "4", "title": "All Available [all]", "desc": "Download all available subtitle languages", "value": ["all"]},
+        {"key": "5", "title": "Custom Comma-Separated List", "desc": "e.g. en.*, fr.*, ja.*", "value": "custom"},
+        {"key": "0", "title": "[BACK] Cancel", "desc": "Keep current setting", "value": "cancel"},
+    ]
+    pick = interactive_select(
+        "PREFERRED SUBTITLE LANGUAGES",
+        opts,
+        default_index=0,
+        border_style=A7_SIGNAL,
+        breadcrumb="Settings  >  Quality  >  Subtitles",
+    )
+    if pick == "cancel":
+        return
+    if pick == "custom":
+        raw = ask_input("[bold cyan]Enter comma-separated subtitle patterns (e.g. en.*, ar.*, ja.*)[/bold cyan]")
+        if raw and raw.strip():
+            langs = [part.strip() for part in raw.split(",") if part.strip()]
+            if langs:
+                cfg.set_preferred_sub_langs(langs)
+                console.print(f"[bold green][OK] Preferred subtitle languages set to: {', '.join(cfg.get_preferred_sub_langs())}[/bold green]")
+        return
+    if isinstance(pick, list):
+        cfg.set_preferred_sub_langs(pick)
+        console.print("[bold green][OK] Preferred subtitle languages updated.[/bold green]")
+
+
+def _select_sponsorblock_mode(cfg: ConfigManager) -> None:
+    """Prompt for SponsorBlock segment skipping mode."""
+    opts = [
+        {"key": "1", "title": "Disabled [Default]", "desc": "Keep all video segments untouched", "value": "disabled"},
+        {"key": "2", "title": "Sponsors Only", "desc": "Remove paid sponsor segments via SponsorBlock", "value": "sponsors_only"},
+        {"key": "3", "title": "All Non-Music Segments", "desc": "Remove sponsor, selfpromo, interaction, intro, outro, music_offtopic", "value": "all_non_music"},
+        {"key": "0", "title": "[BACK] Cancel", "desc": "Keep current setting", "value": "cancel"},
+    ]
+    pick = interactive_select(
+        "SPONSORBLOCK SEGMENT REMOVAL",
+        opts,
+        default_index=0,
+        border_style=A7_SIGNAL,
+        breadcrumb="Settings  >  Quality  >  SponsorBlock",
+    )
+    if pick in ("disabled", "sponsors_only", "all_non_music"):
+        cfg.set_sponsorblock_mode(pick)
+        console.print(f"[bold green][OK] SponsorBlock mode set to: {pick}[/bold green]")
+
+
 def manage_quality_menu(cfg: ConfigManager):
-    """Submenu for pre-configuring default mode and qualities."""
+    """Submenu for pre-configuring default mode, qualities, languages, and SponsorBlock."""
     while True:
         clear_terminal()
         cur_mode = cfg.get_default_mode() or "Prompt Every Time"
         cur_v_q = cfg.get_default_video_quality() or "Prompt Every Time"
         cur_a_fmt = cfg.get_default_audio_format() or "Prompt Every Time"
         cur_a_q = cfg.get_default_audio_quality() or "Prompt Every Time"
+        cur_alang = cfg.get_preferred_audio_lang() or "Auto"
+        cur_slangs = ", ".join(cfg.get_preferred_sub_langs())
+        cur_sb = cfg.get_sponsorblock_mode()
 
         q_opts = [
             {"key": "1", "title": f"Default Download Mode: [{cur_mode.upper()}]", "desc": "Video, Audio, or Prompt Each Time", "value": "mode"},
             {"key": "2", "title": f"Default Video Quality: [{cur_v_q}]", "desc": "Best, 4K, 2K, 1080p, 720p, etc.", "value": "video_quality"},
             {"key": "3", "title": f"Default Audio Format: [{cur_a_fmt.upper()}]", "desc": "MP3, M4A, FLAC, WAV, OPUS", "value": "audio_fmt"},
             {"key": "4", "title": f"Default Audio Bitrate: [{cur_a_q}k]", "desc": "320k, 256k, 192k, 128k, 64k", "value": "audio_q"},
-            {"key": "5", "title": "[CLEAR] Clear All Quality Defaults", "desc": "Revert to prompting every time", "value": "clear"},
+            {"key": "5", "title": f"Preferred Audio Language: [{cur_alang}]", "desc": "Prefer specific audio track language (multi-audio)", "value": "audio_lang"},
+            {"key": "6", "title": f"Preferred Subtitle Languages: [{cur_slangs}]", "desc": "Subtitle language patterns when subtitles are enabled", "value": "sub_langs"},
+            {"key": "7", "title": f"SponsorBlock Mode: [{cur_sb}]", "desc": "Skip sponsored / non-music segments automatically", "value": "sponsorblock"},
+            {"key": "8", "title": "[CLEAR] Clear All Quality Defaults", "desc": "Revert to prompting every time", "value": "clear"},
             {"key": "0", "title": "[BACK] Return to Settings", "desc": "Go back", "value": "back"},
         ]
-        q_sel = interactive_select("DEFAULT QUALITY & FORMAT PREFERENCES", q_opts, default_index=0, border_style="green")
+        q_sel = interactive_select("DEFAULT QUALITY, LANGUAGES & SPONSORBLOCK", q_opts, default_index=0, border_style="green")
         if q_sel in ("back", "cancel", "0"):
             break
 
@@ -299,6 +388,15 @@ def manage_quality_menu(cfg: ConfigManager):
                 cfg.set_default_audio_quality(None if aq_pick == "ask" else aq_pick)
                 console.print("[bold green][OK] Audio bitrate preference updated.[/bold green]")
 
+        elif q_sel == "audio_lang":
+            _select_audio_language(cfg)
+
+        elif q_sel == "sub_langs":
+            _select_subtitle_languages(cfg)
+
+        elif q_sel == "sponsorblock":
+            _select_sponsorblock_mode(cfg)
+
         elif q_sel == "clear":
             cfg.set_default_mode(None)
             cfg.set_default_video_quality(None)
@@ -306,17 +404,45 @@ def manage_quality_menu(cfg: ConfigManager):
             cfg.set_default_audio_quality(None)
             console.print("[bold green][OK] All quality defaults cleared. Program will prompt on each run.[/bold green]")
 
+def _select_organize_mode(cfg: ConfigManager) -> None:
+    """Prompt for output directory organization mode."""
+    opts = [
+        {"key": "1", "title": "Flat [Default]", "desc": "Save all files directly inside the output directory", "value": "flat"},
+        {"key": "2", "title": "By Platform", "desc": "Group downloads into <output>/<Platform>/ subfolders", "value": "by_platform"},
+        {"key": "3", "title": "By Platform & Creator", "desc": "Group downloads into <output>/<Platform>/<Creator>/ subfolders", "value": "by_platform_and_creator"},
+        {"key": "0", "title": "[BACK] Cancel", "desc": "Keep current setting", "value": "cancel"},
+    ]
+    pick = interactive_select(
+        "FOLDER ORGANIZATION MODE",
+        opts,
+        default_index=0,
+        border_style=A7_SIGNAL,
+        breadcrumb="Settings  >  Folders  >  Organize Mode",
+    )
+    if pick in ("flat", "by_platform", "by_platform_and_creator"):
+        cfg.set_organize_mode(pick)
+        console.print(f"[bold {A7_OK}][OK] Organization mode set to: {pick}[/bold {A7_OK}]")
+        time.sleep(0.5)
+
+
 def manage_folders_menu(cfg: ConfigManager):
-    """Submenu for download destination folders."""
+    """Submenu for download destination folders and auto-organization."""
     while True:
         clear_terminal()
         def_dir = cfg.get_default_output_dir()
         dirs = cfg.get_output_dirs()
+        org_mode = cfg.get_organize_mode()
+        org_desc = {
+            "flat": "Flat",
+            "by_platform": "By Platform",
+            "by_platform_and_creator": "By Platform & Creator",
+        }.get(org_mode, org_mode)
 
         f_opts = [
             {"key": "1", "title": "[ADD] Add New Download Folder", "desc": "Register another destination path", "value": "add"},
             {"key": "2", "title": "[DEFAULT] Set Default Download Folder", "desc": "Select which folder is used by default", "value": "set_default"},
             {"key": "3", "title": "[REMOVE] Remove Download Folder", "desc": "Remove from registered list", "value": "remove"},
+            {"key": "4", "title": f"[ORGANIZE] Organization Mode: [{org_desc}]", "desc": "Flat, By Platform, or By Platform & Creator", "value": "organize"},
             {"key": "0", "title": "[BACK] Return to Settings", "desc": "Go back", "value": "back"},
         ]
         f_title = f"DESTINATION FOLDERS ({len(dirs)} saved, default: {os.path.basename(def_dir) or def_dir})"
@@ -357,19 +483,81 @@ def manage_folders_menu(cfg: ConfigManager):
                 console.print(f"[bold green][OK] Removed: {chosen}[/bold green]")
                 time.sleep(0.5)
 
+        elif f_pick == "organize":
+            _select_organize_mode(cfg)
+
+def manage_clipboard_watcher_menu(cfg: ConfigManager):
+    """Submenu for Clipboard Watcher configuration (Phase 2 foundation)."""
+    while True:
+        clear_terminal()
+        enabled = cfg.get_clipboard_watcher_enabled()
+        mode = cfg.get_clipboard_watcher_mode()
+        scope = cfg.get_clipboard_watcher_scope()
+        bell = cfg.get_clipboard_watcher_bell()
+
+        cw_opts = [
+            {"key": "1", "title": f"Watcher Status: [{'ENABLED' if enabled else 'DISABLED'}]", "desc": "Toggle clipboard URL monitoring on/off", "value": "toggle_enabled"},
+            {"key": "2", "title": f"Intake Mode: [{mode.upper()}]", "desc": "Queue URLs for review or Auto-download immediately", "value": "mode"},
+            {"key": "3", "title": f"URL Scope: [{scope}]", "desc": "Match 11 core platforms only or all HTTP(S) URLs", "value": "scope"},
+            {"key": "4", "title": f"Terminal Bell: [{'ON' if bell else 'OFF'}]", "desc": "Ring terminal bell when a matching URL is captured", "value": "toggle_bell"},
+            {"key": "0", "title": "[BACK] Return to Links Files", "desc": "Go back", "value": "back"},
+        ]
+        pick = interactive_select(
+            "CLIPBOARD WATCHER SETTINGS",
+            cw_opts,
+            default_index=0,
+            border_style=A7_SIGNAL,
+            breadcrumb="Settings  >  Links Files  >  Clipboard Watcher",
+        )
+        if pick in ("back", "cancel", "0"):
+            break
+        if pick == "toggle_enabled":
+            cfg.set_clipboard_watcher_enabled(not enabled)
+        elif pick == "mode":
+            m_pick = interactive_select(
+                "CLIPBOARD INTAKE MODE",
+                [
+                    {"key": "1", "title": "Queue [Default]", "desc": "Collect detected URLs into a batch queue", "value": "queue"},
+                    {"key": "2", "title": "Auto", "desc": "Automatically trigger download on detected URL", "value": "auto"},
+                    {"key": "0", "title": "[BACK] Cancel", "desc": "Keep current setting", "value": "cancel"},
+                ],
+                default_index=0,
+                border_style=A7_SIGNAL,
+            )
+            if m_pick in ("queue", "auto"):
+                cfg.set_clipboard_watcher_mode(m_pick)
+        elif pick == "scope":
+            s_pick = interactive_select(
+                "CLIPBOARD URL SCOPE",
+                [
+                    {"key": "1", "title": "11 Core Platforms [Default]", "desc": "Capture links from Haustus 11 supported platforms only", "value": "platforms_11"},
+                    {"key": "2", "title": "All URLs", "desc": "Capture any HTTP/HTTPS URL copied to clipboard", "value": "all_urls"},
+                    {"key": "0", "title": "[BACK] Cancel", "desc": "Keep current setting", "value": "cancel"},
+                ],
+                default_index=0,
+                border_style=A7_SIGNAL,
+            )
+            if s_pick in ("platforms_11", "all_urls"):
+                cfg.set_clipboard_watcher_scope(s_pick)
+        elif pick == "toggle_bell":
+            cfg.set_clipboard_watcher_bell(not bell)
+
+
 def manage_links_files_menu(cfg: ConfigManager):
-    """Submenu for registered links files."""
+    """Submenu for registered links files and clipboard watcher settings."""
     while True:
         clear_terminal()
         def_file = cfg.get_default_links_file()
         files = cfg.get_links_files()
         def_name = os.path.basename(def_file) if def_file else "None"
+        cw_state = "Enabled" if cfg.get_clipboard_watcher_enabled() else "Disabled"
 
         l_opts = [
             {"key": "1", "title": "[ADD] Add / Register Links File", "desc": "Register any .txt links file on disk", "value": "add"},
             {"key": "2", "title": "[DEFAULT] Set Default Links File", "desc": "Set primary file for automatic bulk downloading", "value": "set_default"},
             {"key": "3", "title": "[CLEAR-DEF] Clear Default Selection", "desc": "Prompt for file choice instead of using default", "value": "clear_default"},
             {"key": "4", "title": "[REMOVE] Remove from Registered List", "desc": "Remove file from quick-access list", "value": "remove"},
+            {"key": "5", "title": f"[WATCHER] Clipboard Watcher [{cw_state}]", "desc": "Configure clipboard URL monitoring mode, scope & bell", "value": "clipboard"},
             {"key": "0", "title": "[BACK] Return to Settings", "desc": "Go back", "value": "back"},
         ]
         l_title = f"LINKS FILES ({len(files)} registered, default: {def_name})"
@@ -420,6 +608,9 @@ def manage_links_files_menu(cfg: ConfigManager):
                 cfg.remove_links_file(chosen)
                 console.print(f"[bold {A7_OK}][OK] Removed: {chosen}[/bold {A7_OK}]")
                 time.sleep(0.5)
+
+        elif l_pick == "clipboard":
+            manage_clipboard_watcher_menu(cfg)
 
 def manage_metadata_menu(cfg: ConfigManager):
     """Submenu for Auto Metadata & Cover Art embedding configuration."""
@@ -570,6 +761,12 @@ def render_current_settings_panel(cfg: ConfigManager, print_to_console: bool = T
     t_stor.add_column(style=f"dim {A7_MUTED}", width=16)
     t_stor.add_column(style=f"{A7_TEXT}")
     t_stor.add_row("Primary folder", cfg.get_default_output_dir())
+    org_labels = {
+        "flat": "Flat",
+        "by_platform": "By platform",
+        "by_platform_and_creator": "By platform & creator",
+    }
+    t_stor.add_row("Organize", org_labels.get(cfg.get_organize_mode(), "Flat"))
     t_stor.add_row("Links files", f"{len(cfg.get_links_files())} registered")
     t_stor.add_row("Default mode", cfg.get_default_mode() or "Prompt each time")
     t_stor.add_row("Video quality", cfg.get_default_video_quality() or "Prompt each time")
@@ -585,6 +782,12 @@ def render_current_settings_panel(cfg: ConfigManager, print_to_console: bool = T
     m_str = "Always embed" if m_val is True else ("Never embed" if m_val is False else "Prompt every time")
     t_beh.add_row("Metadata", m_str)
     t_beh.add_row("Speed limit", cfg.get_default_speed_limit() or "Unlimited")
+    sb_labels = {
+        "disabled": "Disabled",
+        "sponsors_only": "Sponsors only",
+        "all_non_music": "All non-music",
+    }
+    t_beh.add_row("SponsorBlock", sb_labels.get(cfg.get_sponsorblock_mode(), "Disabled"))
     t_beh.add_row("History bulk", cfg.get_archive_bulk_mode().capitalize())
     t_beh.add_row("History single", cfg.get_archive_single_mode().capitalize())
     t_beh.add_row("Missing file", cfg.get_archive_missing_policy().capitalize())
@@ -640,9 +843,9 @@ def manage_configuration_menu(cfg: ConfigManager):
     init_windows_terminal()
     settings_actions = [
         {"key": "1", "label": "Cookies", "desc": "Accounts & session cookies for 11 platforms", "danger": False},
-        {"key": "2", "label": "Quality", "desc": "Default mode, video quality, audio format & bitrate", "danger": False},
-        {"key": "3", "label": "Folders", "desc": "Destination directories & default output folder", "danger": False},
-        {"key": "4", "label": "Links files", "desc": "Registered .txt links lists for quick batch download", "danger": False},
+        {"key": "2", "label": "Quality", "desc": "Default mode, quality, audio/sub languages & SponsorBlock", "danger": False},
+        {"key": "3", "label": "Folders", "desc": "Destination directories, default folder & auto-organize", "danger": False},
+        {"key": "4", "label": "Links files", "desc": "Registered .txt links lists & clipboard watcher settings", "danger": False},
         {"key": "5", "label": "Metadata", "desc": "Cover art and ID3 metadata tags embedding preferences", "danger": False},
         {"key": "6", "label": "Speed", "desc": "Bandwidth speed limiter & rate throttling", "danger": False},
         {"key": "7", "label": "History", "desc": "Download history tracking & duplicate skipping", "danger": False},

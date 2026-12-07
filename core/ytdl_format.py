@@ -1,4 +1,5 @@
 """yt-dlp format string builders and resilient network defaults."""
+import re
 
 DEFAULT_YTDL_NETWORK_OPTS = {
     "socket_timeout": 30,
@@ -17,14 +18,32 @@ def apply_resilient_ytdl_defaults(ydl_opts: dict) -> dict:
     return ydl_opts
 
 
+def get_sponsorblock_postprocessors(mode: str) -> list[dict]:
+    """Build yt-dlp SponsorBlock and ModifyChapters postprocessor dictionaries."""
+    clean_mode = str(mode or "disabled").strip().lower()
+    if clean_mode == "sponsors_only":
+        categories = ["sponsor"]
+    elif clean_mode == "all_non_music":
+        categories = ["sponsor", "selfpromo", "interaction", "intro", "outro", "music_offtopic"]
+    else:
+        return []
+    return [
+        {"key": "SponsorBlock", "categories": categories},
+        {"key": "ModifyChapters", "remove_sponsor_segments": categories},
+    ]
+
+
 def get_ydl_format(
     mode: str = "video",
     video_quality: str = "best",
     audio_format: str = "mp3",
     audio_quality: str = "192",
-    embed_metadata: bool = True
+    embed_metadata: bool = True,
+    audio_lang: str | None = None,
 ) -> tuple[str, list]:
     """Build yt-dlp format string and postprocessors."""
+    clean_lang = re.sub(r"[^a-zA-Z0-9_-]", "", audio_lang.strip()) if isinstance(audio_lang, str) and audio_lang.strip() else ""
+
     if mode == "audio":
         pps = []
         preferred_q = "0" if str(audio_quality).lower() == "best" else str(audio_quality)
@@ -37,7 +56,8 @@ def get_ydl_format(
             pps.append({"key": "FFmpegMetadata", "add_metadata": True})
             pps.append({"key": "FFmpegThumbnailsConvertor", "format": "jpg"})
             pps.append({"key": "EmbedThumbnail", "already_have_thumbnail": False})
-        return ("bestaudio/best", pps)
+        fmt = f"bestaudio[language^={clean_lang}]/bestaudio/best" if clean_lang else "bestaudio/best"
+        return (fmt, pps)
 
     pps = []
     if embed_metadata:
@@ -67,6 +87,10 @@ def get_ydl_format(
         h = int(clean_q)
 
     if h:
+        if clean_lang:
+            return (f"bestvideo[height<={h}]+bestaudio[language^={clean_lang}]/bestvideo[height<={h}]+bestaudio/best[height<={h}]/best", pps)
         return (f"bestvideo[height<={h}]+bestaudio/best[height<={h}]/best", pps)
 
+    if clean_lang:
+        return (f"bestvideo+bestaudio[language^={clean_lang}]/bestvideo+bestaudio/best", pps)
     return ("bestvideo+bestaudio/best", pps)

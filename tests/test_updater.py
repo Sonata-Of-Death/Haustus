@@ -127,3 +127,14 @@ class TestPyPIUpdateNotifier(unittest.TestCase):
 
         with mock.patch("core.updater.sys.prefix", r"C:\project\.venv"):
             self.assertEqual(updater.get_upgrade_command(), "pip install -U haustus")
+
+    def test_worldline_version_formatting(self):
+        from core.constants import _format_worldline, _resolve_worldline
+
+        self.assertEqual(_format_worldline("1.1.0"), "1.1")
+        self.assertEqual(_format_worldline("2.0.0"), "2.0")
+        self.assertEqual(_format_worldline("1.1.1"), "1.1.1")
+        self.assertEqual(_format_worldline("v1.2.3"), "1.2.3")
+
+        with mock.patch("core.constants.importlib.metadata.version", side_effect=Exception("not installed")):
+            self.assertEqual(_resolve_worldline(), "1.2")

@@ -6,6 +6,7 @@ import time
 import requests
 
 from core.instances import config_mgr
+from core.ui_bridge import emit, select_option
 from core.urls import (
     is_facebook_url,
     is_instagram_url,
@@ -19,7 +20,6 @@ from core.urls import (
     is_x_url,
     is_youtube_url,
 )
-from ui.theme import console
 
 DEFAULT_OUTPUT_DIR = config_mgr.get_default_output_dir()
 DEFAULT_INSTAGRAM_SAVED_DIR = "my_saved_posts"
@@ -49,6 +49,45 @@ def sanitize_filename(name: str, max_len: int = 180) -> str:
         clean = f"_{clean}"
     return clean[:max_len].strip(" .") if len(clean) > max_len else clean
 
+
+_PLATFORM_FOLDER_NAMES = {
+    "instagram": "Instagram",
+    "tiktok": "TikTok",
+    "youtube": "YouTube",
+    "x": "X",
+    "twitter": "X",
+    "soundcloud": "SoundCloud",
+    "reddit": "Reddit",
+    "facebook": "Facebook",
+    "pinterest": "Pinterest",
+    "twitch": "Twitch",
+    "threads": "Threads",
+    "spotify": "Spotify",
+}
+
+
+def resolve_organized_dir(
+    base_dir: str,
+    platform: str | None,
+    creator: str | None = None,
+    mode: str | None = None,
+) -> str:
+    """Resolve destination directory path according to active organize_mode."""
+    abs_base = os.path.abspath(base_dir)
+    active_mode = mode if mode in ("flat", "by_platform", "by_platform_and_creator") else config_mgr.get_organize_mode()
+    if active_mode == "flat":
+        return abs_base
+
+    plat_raw = (platform or "Media").strip()
+    plat_display = _PLATFORM_FOLDER_NAMES.get(plat_raw.lower(), plat_raw.title())
+    plat_folder = sanitize_filename(plat_display, max_len=60)
+
+    if active_mode == "by_platform":
+        return os.path.join(abs_base, plat_folder)
+
+    creator_folder = sanitize_filename(str(creator).strip(), max_len=60) if (creator and str(creator).strip()) else "Unknown"
+    return os.path.join(abs_base, plat_folder, creator_folder)
+
 def get_archive_set(archive_path: str) -> set:
     """Load downloaded item IDs from history archive."""
     if not os.path.exists(archive_path):
@@ -76,6 +115,14 @@ def _candidate_failed_url_dirs(output_dir: str) -> set[str]:
         s_path = os.path.join(output_dir, sub)
         if os.path.isdir(s_path):
             candidate_dirs.append(s_path)
+    if os.path.isdir(output_dir):
+        try:
+            with os.scandir(output_dir) as entries:
+                for entry in entries:
+                    if entry.is_dir():
+                        candidate_dirs.append(entry.path)
+        except OSError:
+            pass
     return set(candidate_dirs)
 
 
@@ -425,24 +472,29 @@ def is_archived(
         policy = config_mgr.get_archive_missing_policy()
         if policy == "skip":
             _missing_file_decisions[item_id] = "skip"
-            console.print(f"[bold yellow]  [!] [ARCHIVE] '{platform.title()} ID: {item_id}' found in history but missing from disk. Keeping deleted (skipped) per policy.[/bold yellow]")
+            emit(f"[bold yellow]  [!] [ARCHIVE] '{platform.title()} ID: {item_id}' found in history but missing from disk. Keeping deleted (skipped) per policy.[/bold yellow]")
             return True
         elif policy == "redownload":
             _missing_file_decisions[item_id] = "redownload"
-            console.print(f"[bold yellow]  [!] [ARCHIVE] '{platform.title()} ID: {item_id}' found in history but missing from disk. Re-downloading per policy.[/bold yellow]")
+            emit(f"[bold yellow]  [!] [ARCHIVE] '{platform.title()} ID: {item_id}' found in history but missing from disk. Re-downloading per policy.[/bold yellow]")
             return False
 
         # Prompt user when no automated policy is configured.
         label = f"'{title}'" if title else f"ID: {item_id}"
-        console.print(f"[bold yellow][!] File missing from disk: {label} was previously downloaded but is missing from '{output_dir}'.[/bold yellow]")
+        emit(f"[bold yellow][!] File missing from disk: {label} was previously downloaded but is missing from '{output_dir}'.[/bold yellow]")
         opts = [
             {"key": "1", "title": "Keep Deleted (Skip)", "desc": "Do not download again; preserve history archive", "value": "skip"},
             {"key": "2", "title": "Re-download Media", "desc": "Download file again to restore it to disk", "value": "redownload"},
             {"key": "3", "title": "Skip All Missing (This Session)", "desc": "Skip all deleted files encountered during this run", "value": "skip_all"},
             {"key": "4", "title": "Re-download All Missing (This Session)", "desc": "Re-download all deleted files encountered during this run", "value": "redownload_all"},
         ]
-        from ui.components import interactive_select
-        choice = interactive_select("MISSING ARCHIVED FILE ACTION", opts, default_index=0, border_style="yellow")
+        choice = select_option(
+            "MISSING ARCHIVED FILE ACTION",
+            opts,
+            default_index=0,
+            border_style="yellow",
+            default_value="skip",
+        )
         if choice in ("skip_all", "redownload_all"):
             _missing_file_session_decision = choice
         _missing_file_decisions[item_id] = choice
@@ -468,8 +520,7 @@ def resolve_archive_policy(is_bulk: bool = False) -> bool:
             {"key": "1", "title": "Yes - Use Download History Archive [Recommended]", "desc": "Skip items already downloaded in previous sessions", "value": "yes"},
             {"key": "2", "title": "No - Ignore Archive History", "desc": "Download everything without skipping previous items", "value": "no"},
         ]
-        from ui.components import interactive_select
-        res = interactive_select("USE DOWNLOAD HISTORY ARCHIVE?", opts, default_index=0, border_style="cyan")
+        res = select_option("USE DOWNLOAD HISTORY ARCHIVE?", opts, default_index=0, border_style="cyan", default_value="yes")
         return res == "yes"
     else:
         mode = config_mgr.get_archive_single_mode()
@@ -481,8 +532,7 @@ def resolve_archive_policy(is_bulk: bool = False) -> bool:
             {"key": "1", "title": "No - Download Directly (Ignore History) [Default]", "desc": "Process file even if downloaded previously", "value": "no"},
             {"key": "2", "title": "Yes - Check & Update History Archive", "desc": "Skip if already recorded in history", "value": "yes"},
         ]
-        from ui.components import interactive_select
-        res = interactive_select("CHECK DOWNLOAD HISTORY ARCHIVE?", opts, default_index=0, border_style="cyan")
+        res = select_option("CHECK DOWNLOAD HISTORY ARCHIVE?", opts, default_index=0, border_style="cyan", default_value="no")
         return res == "yes"
 
 def download_file(url: str, save_path: str, session: requests.Session, progress_callback=None) -> bool:
@@ -541,10 +591,10 @@ def download_file(url: str, save_path: str, session: requests.Session, progress_
                 })
             return True
         else:
-            console.print(f"[bold yellow]    [!] Failed download (HTTP {resp.status_code})[/bold yellow]")
+            emit(f"[bold yellow]    [!] Failed download (HTTP {resp.status_code})[/bold yellow]")
             return False
     except Exception as e:
-        console.print(f"[bold red]    [-] File download error: {e}[/bold red]")
+        emit(f"[bold red]    [-] File download error: {e}[/bold red]")
         return False
 
 def find_downloaded_media_file(output_dir: str, item_id: str = None) -> str | None:
@@ -727,3 +777,93 @@ def tag_audio_metadata(
             os.remove(sibling_thumb_to_clean)
         except Exception:
             pass
+
+
+def list_recent_history(output_dir: str, limit: int = 50) -> list[dict]:
+    """Read .download_history.txt newest-first and verify disk presence via DirectoryIndex."""
+    if not output_dir:
+        return []
+    abs_out = os.path.abspath(output_dir)
+    archive_path = os.path.join(abs_out, HISTORY_FILE)
+    if not os.path.isfile(archive_path):
+        return []
+
+    try:
+        with open(archive_path, "r", encoding="utf-8", errors="ignore") as f:
+            lines = [line.strip() for line in f if line.strip()]
+    except OSError:
+        return []
+
+    dir_indexes: dict[str, DirectoryIndex] = {}
+
+    def _get_index(target_dir: str) -> DirectoryIndex | None:
+        if not os.path.isdir(target_dir):
+            return None
+        if target_dir not in dir_indexes:
+            dir_indexes[target_dir] = DirectoryIndex(target_dir)
+        return dir_indexes[target_dir]
+
+    results: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for line in reversed(lines):
+        parts = line.split(maxsplit=1)
+        if len(parts) == 2:
+            platform, item_id = parts[0].strip(), parts[1].strip()
+        else:
+            platform, item_id = "media", parts[0].strip()
+        if not item_id or (platform, item_id) in seen:
+            continue
+        seen.add((platform, item_id))
+
+        on_disk = False
+        root_idx = _get_index(abs_out)
+        if root_idx is not None and check_disk_presence(abs_out, item_id=item_id, dir_index=root_idx):
+            on_disk = True
+        else:
+            plat_dir = resolve_organized_dir(abs_out, platform, mode="by_platform")
+            plat_idx = _get_index(plat_dir)
+            if plat_idx is not None and check_disk_presence(plat_dir, item_id=item_id, dir_index=plat_idx):
+                on_disk = True
+            elif os.path.isdir(plat_dir):
+                try:
+                    with os.scandir(plat_dir) as creator_entries:
+                        for c_entry in creator_entries:
+                            if c_entry.is_dir():
+                                c_idx = _get_index(c_entry.path)
+                                if c_idx is not None and check_disk_presence(c_entry.path, item_id=item_id, dir_index=c_idx):
+                                    on_disk = True
+                                    break
+                except OSError:
+                    pass
+
+        results.append({
+            "platform": platform,
+            "item_id": item_id,
+            "on_disk": on_disk,
+        })
+        if len(results) >= limit:
+            break
+
+    return results
+
+
+def list_failed_urls(output_dir: str) -> list[str]:
+    """Collect deduplicated failed URLs from failed_urls.txt across candidate directories."""
+    if not output_dir:
+        return []
+    urls: list[str] = []
+    seen: set[str] = set()
+    for c_dir in sorted(_candidate_failed_url_dirs(output_dir)):
+        failed_path = os.path.join(c_dir, "failed_urls.txt")
+        if not os.path.isfile(failed_path):
+            continue
+        try:
+            with open(failed_path, "r", encoding="utf-8", errors="ignore") as f:
+                for raw in f:
+                    clean = raw.strip()
+                    if clean and not clean.startswith("#") and clean not in seen:
+                        seen.add(clean)
+                        urls.append(clean)
+        except OSError:
+            continue
+    return urls

@@ -223,27 +223,124 @@ class MediaMaestro:
 
         # Second pass applies measured linear normalization.
         pass2_cmd = [self.ffmpeg, "-nostdin", "-y", "-i", input_path, "-af", filter_str]
-
-        fmt = audio_format.lower()
-        if fmt == "mp3":
-            pass2_cmd.extend(["-c:a", "libmp3lame", "-b:a", f"{bitrate}k" if bitrate != "best" else "320k"])
-        elif fmt == "m4a":
-            pass2_cmd.extend(["-c:a", "aac", "-b:a", f"{bitrate}k" if bitrate != "best" else "256k"])
-        elif fmt == "flac":
-            pass2_cmd.extend(["-c:a", "flac"])
-        elif fmt == "wav":
-            pass2_cmd.extend(["-c:a", "pcm_s16le"])
-        elif fmt == "opus":
-            pass2_cmd.extend(["-c:a", "libopus", "-b:a", f"{bitrate}k" if bitrate != "best" else "160k"])
-        else:
-            pass2_cmd.extend(["-c:a", "libmp3lame", "-b:a", "320k"])
-
+        pass2_cmd.extend(self._audio_codec_args(audio_format, bitrate))
         pass2_cmd.append(output_path)
         try:
             p2 = subprocess.run(pass2_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
         except subprocess.TimeoutExpired:
             return False
         return p2.returncode == 0 and os.path.isfile(output_path)
+
+    def _audio_codec_args(self, audio_format: str, bitrate: str = "320") -> list[str]:
+        """Build FFmpeg audio encoder flags for a target audio format."""
+        fmt = str(audio_format or "mp3").strip().lower()
+        br = f"{bitrate}k" if str(bitrate).lower() not in ("best", "0", "") else None
+        if fmt == "mp3":
+            return ["-c:a", "libmp3lame", "-b:a", br or "320k"]
+        if fmt == "m4a":
+            return ["-c:a", "aac", "-b:a", br or "256k"]
+        if fmt == "flac":
+            return ["-c:a", "flac"]
+        if fmt == "wav":
+            return ["-c:a", "pcm_s16le"]
+        if fmt == "opus":
+            return ["-c:a", "libopus", "-b:a", br or "160k"]
+        return ["-c:a", "libmp3lame", "-b:a", br or "320k"]
+
+    def extract_audio(
+        self,
+        input_path: str,
+        output_path: str,
+        audio_format: str = "mp3",
+        bitrate: str = "320",
+    ) -> bool:
+        """Extract audio track from a media file into MP3/FLAC/M4A/OPUS/WAV."""
+        if not os.path.isfile(input_path):
+            return False
+        os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+        cmd = [self.ffmpeg, "-nostdin", "-y", "-i", input_path, "-vn"]
+        cmd.extend(self._audio_codec_args(audio_format, bitrate))
+        cmd.append(output_path)
+        try:
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
+        except subprocess.TimeoutExpired:
+            return False
+        return res.returncode == 0 and os.path.isfile(output_path) and os.path.getsize(output_path) > 0
+
+    def convert_format(
+        self,
+        input_path: str,
+        output_path: str,
+        target_format: str,
+    ) -> bool:
+        """Convert video (mp4/mkv/webm) or audio (mp3/flac/m4a/opus/wav) container/codec."""
+        if not os.path.isfile(input_path):
+            return False
+        fmt = str(target_format or "").strip().lower().lstrip(".")
+        if not fmt:
+            return False
+        os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+
+        if fmt in ("mp3", "m4a", "flac", "wav", "opus"):
+            return self.extract_audio(input_path, output_path, audio_format=fmt, bitrate="320")
+
+        cmd = [self.ffmpeg, "-nostdin", "-y", "-i", input_path]
+        if fmt == "mp4":
+            cmd.extend(["-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"])
+        elif fmt == "mkv":
+            cmd.extend(["-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac", "-b:a", "192k"])
+        elif fmt == "webm":
+            cmd.extend(["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "4", "-crf", "30", "-b:v", "0", "-c:a", "libopus"])
+        else:
+            return False
+        cmd.append(output_path)
+        try:
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=1800)
+        except subprocess.TimeoutExpired:
+            return False
+        return res.returncode == 0 and os.path.isfile(output_path) and os.path.getsize(output_path) > 0
+
+    def trim_media(
+        self,
+        input_path: str,
+        output_path: str,
+        start_time: str,
+        end_time: str,
+        stream_copy: bool = True,
+    ) -> bool:
+        """Trim media file between start_time and end_time using fast stream copy with re-encode fallback."""
+        if not os.path.isfile(input_path):
+            return False
+        os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+
+        if stream_copy:
+            copy_cmd = [
+                self.ffmpeg, "-nostdin", "-y",
+                "-ss", str(start_time).strip(),
+                "-to", str(end_time).strip(),
+                "-i", input_path,
+                "-c", "copy",
+                output_path,
+            ]
+            try:
+                res = subprocess.run(copy_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
+                if res.returncode == 0 and os.path.isfile(output_path) and os.path.getsize(output_path) > 0:
+                    return True
+            except subprocess.TimeoutExpired:
+                return False
+
+        enc_cmd = [
+            self.ffmpeg, "-nostdin", "-y",
+            "-i", input_path,
+            "-ss", str(start_time).strip(),
+            "-to", str(end_time).strip(),
+            output_path,
+        ]
+        try:
+            res = subprocess.run(enc_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
+        except subprocess.TimeoutExpired:
+            return False
+        return res.returncode == 0 and os.path.isfile(output_path) and os.path.getsize(output_path) > 0
 
 
     def _tag_mp3_file(

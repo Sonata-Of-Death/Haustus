@@ -16,8 +16,7 @@ from rich.table import Table
 from core.config import ConfigManager
 from core.constants import HEADERS, PLATFORMS_REGISTRY
 from core.instances import config_mgr
-from ui.components import ask_input, interactive_select
-from ui.theme import clear_terminal, console
+from core.ui_bridge import ask_text, clear_screen, emit, select_option
 
 
 def clean_dummy_cookie_profiles(cfg: ConfigManager):
@@ -166,7 +165,7 @@ def prepare_cookies(cookie_input: str = None, save_profile: bool = True) -> str 
         u_h = f"@{cookies.get('ds_user_id', 'account_1')}"
         config_mgr.add_cookie_profile("instagram", u_h, netscape_text, set_as_default=True)
         temp_path = config_mgr.get_effective_cookie_file("instagram")
-        console.print("[bold green][OK] Formatted Netscape cookies saved to configuration.[/bold green]")
+        emit("[bold green][OK] Formatted Netscape cookies saved to configuration.[/bold green]")
         return temp_path
     else:
         tf = tempfile.NamedTemporaryFile("w", delete=False, suffix="_ig_cookie.txt", encoding="utf-8")
@@ -297,7 +296,7 @@ def prepare_tiktok_cookies(cookie_input: str = None, save_profile: bool = True) 
         u_h = f"@{cookies.get('uid', 'account_1')}"
         config_mgr.add_cookie_profile("tiktok", u_h, netscape_text, set_as_default=True)
         temp_path = config_mgr.get_effective_cookie_file("tiktok")
-        console.print("[bold green][OK] TikTok Netscape cookies saved to configuration.[/bold green]")
+        emit("[bold green][OK] TikTok Netscape cookies saved to configuration.[/bold green]")
         return temp_path
     else:
         tf = tempfile.NamedTemporaryFile("w", delete=False, suffix="_tt.txt", encoding="utf-8")
@@ -549,7 +548,7 @@ def prepare_x_cookies(raw_input: str = None, save_profile: bool = True) -> str |
     if save_profile:
         config_mgr.add_cookie_profile("x", "@account_1", netscape_text, set_as_default=True)
         temp_path = config_mgr.get_effective_cookie_file("x")
-        console.print("[bold green][OK] X (Twitter) Netscape cookies saved to configuration.[/bold green]")
+        emit("[bold green][OK] X (Twitter) Netscape cookies saved to configuration.[/bold green]")
         return temp_path
     else:
         tf = tempfile.NamedTemporaryFile("w", delete=False, suffix="_x.txt", encoding="utf-8")
@@ -686,7 +685,7 @@ def prepare_soundcloud_cookies(raw_input: str = None, save_profile: bool = True)
     if save_profile:
         config_mgr.add_cookie_profile("soundcloud", "@account_1", netscape_text, set_as_default=True)
         temp_path = config_mgr.get_effective_cookie_file("soundcloud")
-        console.print("[bold green][OK] SoundCloud Netscape cookies saved to configuration.[/bold green]")
+        emit("[bold green][OK] SoundCloud Netscape cookies saved to configuration.[/bold green]")
         return temp_path
     else:
         tf = tempfile.NamedTemporaryFile("w", delete=False, suffix="_sc.txt", encoding="utf-8")
@@ -809,7 +808,7 @@ def prepare_reddit_cookies(raw_input: str = None, save_profile: bool = True) -> 
     if save_profile:
         config_mgr.add_cookie_profile("reddit", "@account_1", netscape_text, set_as_default=True)
         temp_path = config_mgr.get_effective_cookie_file("reddit")
-        console.print("[bold green][OK] Reddit Netscape cookies saved to configuration.[/bold green]")
+        emit("[bold green][OK] Reddit Netscape cookies saved to configuration.[/bold green]")
         return temp_path
     else:
         tf = tempfile.NamedTemporaryFile("w", delete=False, suffix="_rd.txt", encoding="utf-8")
@@ -931,7 +930,7 @@ def prepare_facebook_cookies(raw_input: str = None, save_profile: bool = True) -
         user_handle = f"@{cookies.get('c_user', 'account_1')}"
         config_mgr.add_cookie_profile("facebook", user_handle, netscape_text, set_as_default=True)
         temp_path = config_mgr.get_effective_cookie_file("facebook")
-        console.print("[bold green][OK] Facebook Netscape cookies saved to configuration.[/bold green]")
+        emit("[bold green][OK] Facebook Netscape cookies saved to configuration.[/bold green]")
         return temp_path
     else:
         tf = tempfile.NamedTemporaryFile("w", delete=False, suffix="_fb.txt", encoding="utf-8")
@@ -1058,7 +1057,7 @@ def prepare_pinterest_cookies(raw_input: str = None, save_profile: bool = True) 
     if save_profile:
         config_mgr.add_cookie_profile("pinterest", "@account_1", netscape_text, set_as_default=True)
         temp_path = config_mgr.get_effective_cookie_file("pinterest")
-        console.print("[bold green][OK] Pinterest Netscape cookies saved to configuration.[/bold green]")
+        emit("[bold green][OK] Pinterest Netscape cookies saved to configuration.[/bold green]")
         return temp_path
     else:
         tf = tempfile.NamedTemporaryFile("w", delete=False, suffix="_pin.txt", encoding="utf-8")
@@ -1163,7 +1162,7 @@ def prepare_twitch_cookies(raw_input: str = None, save_profile: bool = True) -> 
         user_handle = f"@{login_name}" if login_name else "@account_1"
         config_mgr.add_cookie_profile("twitch", user_handle, netscape_text, set_as_default=True)
         temp_path = config_mgr.get_effective_cookie_file("twitch")
-        console.print("[bold green][OK] Twitch Netscape cookies saved to configuration.[/bold green]")
+        emit("[bold green][OK] Twitch Netscape cookies saved to configuration.[/bold green]")
         return temp_path
     else:
         tf = tempfile.NamedTemporaryFile("w", delete=False, suffix="_ttv.txt", encoding="utf-8")
@@ -1292,7 +1291,7 @@ def prepare_threads_cookies(raw_input: str = None, save_profile: bool = True) ->
         user_handle = f"@{cookies.get('ds_user_id', 'account_1')}"
         config_mgr.add_cookie_profile("threads", user_handle, netscape_text, set_as_default=True)
         temp_path = config_mgr.get_effective_cookie_file("threads")
-        console.print("[bold green][OK] Threads Netscape cookies saved to configuration.[/bold green]")
+        emit("[bold green][OK] Threads Netscape cookies saved to configuration.[/bold green]")
         return temp_path
     else:
         tf = tempfile.NamedTemporaryFile("w", delete=False, suffix="_th.txt", encoding="utf-8")
@@ -1403,7 +1402,7 @@ def prepare_spotify_cookies(raw_input: str = None, save_profile: bool = True) ->
     if save_profile:
         config_mgr.add_cookie_profile("spotify", "@account_1", netscape_text, set_as_default=True)
         temp_path = config_mgr.get_effective_cookie_file("spotify")
-        console.print("[bold green][OK] Spotify Netscape cookies saved to configuration.[/bold green]")
+        emit("[bold green][OK] Spotify Netscape cookies saved to configuration.[/bold green]")
         return temp_path
     else:
         tf = tempfile.NamedTemporaryFile("w", delete=False, suffix="_sp.txt", encoding="utf-8")
@@ -1451,7 +1450,7 @@ def load_cookie_jar(cookie_file: str) -> http.cookiejar.MozillaCookieJar | None:
             cj.load(ignore_discard=True, ignore_expires=True)
             return cj
         except Exception as e:
-            console.print(f"[bold red][-] Could not load cookie jar:[/bold red] {e}")
+            emit(f"[bold red][-] Could not load cookie jar:[/bold red] {e}")
             return None
     # Parse in-memory Netscape content.
     if "# Netscape" in cookie_file or "\tTRUE\t" in cookie_file or "\tFALSE\t" in cookie_file:
@@ -1470,13 +1469,13 @@ def load_cookie_jar(cookie_file: str) -> http.cookiejar.MozillaCookieJar | None:
             cj.load(ignore_discard=True, ignore_expires=True)
             return cj
         except Exception as e:
-            console.print(f"[bold red][-] Could not load cookie jar:[/bold red] {e}")
+            emit(f"[bold red][-] Could not load cookie jar:[/bold red] {e}")
             return None
     return None
 
 def show_cookie_tutorial(platform: str):
     """Display cookie guide for platform."""
-    clear_terminal()
+    clear_screen()
     plat = platform.lower()
     table = Table(
         title=f"[bold cyan][TUTORIAL] HOW TO GET {platform.upper()} CREDENTIALS[/bold cyan]",
@@ -1554,9 +1553,9 @@ def show_cookie_tutorial(platform: str):
         table.add_row("4", "Alternatively, export cookies using browser extension 'Get cookies.txt LOCALLY' or 'Cookie-Editor'.")
         table.add_row("5", "Paste either 'sp_dc' value, cookie header, or file path directly into the prompt.")
 
-    console.print()
-    console.print(table)
-    console.print()
+    emit()
+    emit(table)
+    emit()
 
 def detect_account_username(platform: str, cookie_file: str) -> str | None:
     """Extract username from cookie session."""
@@ -1747,7 +1746,7 @@ def resolve_cookie_file(platform: str, force_prompt: bool = False, required: boo
             })
         opts.append({"key": str(len(opts) + 1), "title": "[ADD] Add New Profile", "desc": "Paste session token directly", "value": "add"})
         opts.append({"key": "0", "title": "[CANCEL] Cancel / Continue Without", "desc": "Proceed without cookies", "value": "cancel"})
-        sel = interactive_select(f"SELECT {platform.upper()} COOKIE PROFILE", opts, default_index=0, border_style="yellow")
+        sel = select_option(f"SELECT {platform.upper()} COOKIE PROFILE", opts, default_index=0, border_style="yellow", default_value="cancel")
         if sel not in ("cancel", "add", None):
             return sel
         if sel in ("cancel", None):
@@ -1756,12 +1755,12 @@ def resolve_cookie_file(platform: str, force_prompt: bool = False, required: boo
     if not sys.stdin.isatty():
         return None
 
-    console.print(f"[bold yellow][!] Authentication required for {platform.title()}. No cookies configured.[/bold yellow]")
+    emit(f"[bold yellow][!] Authentication required for {platform.title()}. No cookies configured.[/bold yellow]")
     show_cookie_tutorial(plat)
 
-    raw_c = ask_input(f"[bold cyan]Paste {platform.title()} session token / cookies string or file path directly[/bold cyan]")
+    raw_c = ask_text(f"[bold cyan]Paste {platform.title()} session token / cookies string or file path directly[/bold cyan]")
     if not raw_c:
-        console.print("[dim]Operation cancelled or continuing without cookies.[/dim]")
+        emit("[dim]Operation cancelled or continuing without cookies.[/dim]")
         return None
 
     c_path = None
@@ -1792,17 +1791,17 @@ def resolve_cookie_file(platform: str, force_prompt: bool = False, required: boo
         detected_user = detect_account_username(plat, c_path)
         if detected_user:
             clean_user = detected_user if detected_user.startswith("@") else f"@{detected_user}"
-            console.print(f"[bold green][OK] Auto-detected account username:[/bold green] [bold cyan]{clean_user}[/bold cyan]")
+            emit(f"[bold green][OK] Auto-detected account username:[/bold green] [bold cyan]{clean_user}[/bold cyan]")
         else:
-            prof_name = ask_input("[bold cyan]Enter account username handle (e.g. @username)[/bold cyan]")
+            prof_name = ask_text("[bold cyan]Enter account username handle (e.g. @username)[/bold cyan]")
             if not prof_name:
                 return os.path.abspath(c_path)
             clean_user = prof_name if prof_name.startswith("@") else f"@{prof_name}"
         with open(c_path, "r", encoding="utf-8", errors="ignore") as f:
             cookie_content = f.read()
         saved_file = config_mgr.save_internal_session(plat, clean_user, cookie_content, set_as_default=True)
-        console.print(f"[bold green][OK] Saved and set '{clean_user}' as default {platform.title()} profile.[/bold green]")
+        emit(f"[bold green][OK] Saved and set '{clean_user}' as default {platform.title()} profile.[/bold green]")
         return os.path.abspath(saved_file)
     else:
-        console.print("[bold red][-] Failed to parse provided cookies.[/bold red]")
+        emit("[bold red][-] Failed to parse provided cookies.[/bold red]")
         return None

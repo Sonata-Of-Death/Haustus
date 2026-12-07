@@ -12,7 +12,9 @@ from core.archive import (
 )
 from core.constants import (
     A7_BRASS,
+    A7_DANGER,
     A7_MUTED,
+    A7_OK,
     A7_OPUS,
     A7_SIGNAL,
     A7_TEXT,
@@ -40,8 +42,9 @@ from core.cookies import (
     prepare_twitch_cookies,
     prepare_x_cookies,
 )
+from core.doctor import run_diagnostics
 from core.engine import HighThroughputEngine
-from core.logging_utils import configure_logging
+from core.logging_utils import configure_logging, get_logger
 from core.updater import get_available_update, start_background_update_check
 from features.audio_mode import (
     run_audio_mode_menu,
@@ -50,8 +53,18 @@ from features.bulk_file import (
     download_from_file,
     run_bulk_file_menu,
 )
+from features.clipboard_watcher import (
+    run_clipboard_watcher,
+)
 from features.downloader import (
     download_urls,
+)
+from features.history_browser import (
+    retry_failed_downloads,
+    run_history_browser_menu,
+)
+from features.local_media import (
+    run_local_media_tools_menu,
 )
 from features.paste_urls import (
     run_paste_urls_menu,
@@ -133,6 +146,61 @@ from ui.theme import (
 
 clean_dummy_cookie_profiles(config_mgr)
 
+
+def _print_doctor_report(diag: dict) -> None:
+    """Print system diagnostics in a formatted Rich table."""
+    table = Table(
+        title=f"[bold {A7_SIGNAL}]HAUSTUS SYSTEM DIAGNOSTICS[/bold {A7_SIGNAL}]",
+        box=BOX_STYLES["normal"],
+        border_style=A7_SIGNAL,
+        header_style=f"bold {A7_BRASS}",
+    )
+    table.add_column("Check", style=f"bold {A7_TEXT}", width=24)
+    table.add_column("Status / Value", style=f"{A7_TEXT}")
+
+    ff_status = (
+        f"[bold {A7_OK}][OK][/bold {A7_OK}] {diag['ffmpeg_path']}"
+        if diag.get("ffmpeg_ok")
+        else f"[bold {A7_DANGER}][MISSING][/bold {A7_DANGER}] Not found"
+    )
+    aria_status = (
+        f"[bold {A7_OK}][OK][/bold {A7_OK}] Available"
+        if diag.get("aria2c_available")
+        else f"[{A7_MUTED}][OPTIONAL] Not found in PATH[/{A7_MUTED}]"
+    )
+    mut_status = (
+        f"[bold {A7_OK}][OK][/bold {A7_OK}] Available"
+        if diag.get("mutagen_available")
+        else f"[bold {A7_DANGER}][MISSING][/bold {A7_DANGER}] Not installed"
+    )
+    clip_status = (
+        f"[bold {A7_OK}][OK][/bold {A7_OK}] {diag.get('clipboard_backend', 'Available')}"
+        if diag.get("clipboard_ok")
+        else f"[{A7_MUTED}][UNAVAILABLE] {diag.get('clipboard_backend', 'Unsupported')}[/{A7_MUTED}]"
+    )
+    write_tag = (
+        f"[bold {A7_OK}][WRITABLE][/bold {A7_OK}]"
+        if diag.get("output_dir_writable")
+        else f"[bold {A7_DANGER}][NOT WRITABLE][/bold {A7_DANGER}]"
+    )
+    plats = diag.get("configured_platforms") or []
+    plats_str = ", ".join(plats) if plats else "None (Public mode)"
+
+    table.add_row("Haustus Version", str(diag.get("haustus_version") or "-"))
+    table.add_row("Python Version", str(diag.get("python_version") or "-"))
+    table.add_row("yt-dlp Version", str(diag.get("yt_dlp_version") or "Not installed"))
+    table.add_row("FFmpeg", ff_status)
+    table.add_row("aria2c", aria_status)
+    table.add_row("Mutagen", mut_status)
+    table.add_row("Clipboard", clip_status)
+    table.add_row("Output Directory", f"{diag.get('output_dir')} {write_tag}")
+    table.add_row("State Directory", str(diag.get("state_dir") or "-"))
+    table.add_row("Configured Platforms", plats_str)
+
+    console.print()
+    console.print(table)
+    console.print()
+
 def interactive_menu():
     """Run main interactive menu loop."""
     init_windows_terminal()
@@ -151,6 +219,9 @@ def interactive_menu():
             MenuItem("6", "YouTube Playlists & Channels", "Full playlists, watch later, liked videos, creator channel index", group="CHANNELS", value="6"),
             MenuItem("7", "Creator Profiles & Feeds", "Instagram stories, TikTok profiles, X timelines, Threads", group="CHANNELS", value="7"),
             MenuItem("8", "Reposts & Retweets", "TikTok Reposted videos, Instagram Reposts archive, X/Twitter Retweets", group="LIBRARY", value="8"),
+            MenuItem("C", "History & Retry Failed", "Browse recent archive history and one-click retry failed URLs", group="LIBRARY", value="C"),
+            MenuItem("A", "Clipboard Watcher", "Live terminal clipboard monitor with selective queue or auto-download", group="TOOLS", value="A"),
+            MenuItem("B", "Local Media Tools", "Extract audio, convert format, compress video, trim, master & tag", group="TOOLS", value="B"),
             MenuItem("9", "Settings & Accounts", "11 platform credentials, speed limiter, missing file policy, folder presets", group="SYSTEM", value="9"),
             MenuItem("0", "Exit Workstation", "Safely close session checkpoints and exit", group="SYSTEM", danger=True, value="0"),
         ]
@@ -171,6 +242,9 @@ def interactive_menu():
                 "6": [("Playlists", "Full playlists, Watch Later, Liked Videos"), ("Channels", "Creator uploads & channel video archives"), ("Indexing", "Ordered batch processing")],
                 "7": [("Sources", "Instagram Stories/Highlights, TikTok, X, Threads"), ("Extraction", "Native JSON API & media scrapers"), ("History", "Smart delta skip")],
                 "8": [("Supported", "TikTok Reposts, Instagram Reposts, X Retweets"), ("Data", "JSON exports or live session feeds"), ("Deduplication", "Archive-aware incremental sync")],
+                "A": [("Mode", config_mgr.get_clipboard_watcher_mode().upper()), ("Scope", config_mgr.get_clipboard_watcher_scope()), ("Controls", "Space toggle, P pause, F filter, D download")],
+                "B": [("Tools", "Extract Audio, Convert, Compress, Trim"), ("Mastering", "EBU R128 loudness normalization"), ("Tagging", "Title, Artist, Album & Cover Art")],
+                "C": [("Archive", ".download_history.txt disk verification"), ("Recovery", "One-click retry of failed_urls.txt"), ("CLI", "--retry-failed")],
                 "9": [("Sessions", f"11 Platforms ({sum(1 for p in PLATFORMS_REGISTRY if config_mgr.get_cookie_profiles(p['id']))} signed in)"), ("Limiter", config_mgr.get_default_speed_limit() or "Unlimited"), ("Folder", os.path.basename(config_mgr.get_default_output_dir()) or config_mgr.get_default_output_dir())],
                 "0": [("Status", "Clean exit"), ("Sessions", "All auth sessions preserved safely"), ("Workstation", f"Haustus Opus #{A7_OPUS}")]
             }
@@ -209,12 +283,12 @@ def interactive_menu():
             return Panel(det, title="DETAILS", title_align="left", box=BOX_STYLES["normal"], border_style=A7_SIGNAL)
 
         choice = select_menu(
-            title="MENU (10)",
+            title=f"MENU ({len(main_items)})",
             items=main_items,
             breadcrumb="Main Menu",
             default_index=0,
             details_generator=_main_details,
-            footer_keys="[Up/Down] Move [Enter] Open [1-9] Jump [H/?] Help [Esc] Back [Q] Quit",
+            footer_keys="[Up/Down] Move [Enter] Open [1-9/A-C] Jump [H/?] Help [Esc] Back [Q] Quit",
             banner=banner,
         )
 
@@ -243,6 +317,12 @@ def interactive_menu():
             run_profile_menu()
         elif choice_up == "8":
             dedicated_reposts_menu()
+        elif choice_up == "A":
+            run_clipboard_watcher()
+        elif choice_up == "B":
+            run_local_media_tools_menu()
+        elif choice_up == "C":
+            run_history_browser_menu()
         elif choice_up == "9":
             manage_configuration_menu(config_mgr)
 
@@ -310,10 +390,29 @@ def main():
     parser.add_argument("--items", "--playlist-items", dest="items", help="Specify item indices or range to download (e.g. '1,3,5-8' or exclude '~2,4')")
     parser.add_argument("--archive", action="store_true", default=None, help="Force checking download history archive (skip already downloaded)")
     parser.add_argument("--no-archive", action="store_true", help="Force ignoring download history archive (re-download everything)")
+    parser.add_argument("--sponsorblock", nargs="?", const="sponsors_only", default=None, choices=["disabled", "sponsors_only", "all_non_music"], help="SponsorBlock segment removal mode (sponsors_only, all_non_music, disabled)")
+    parser.add_argument("--doctor", action="store_true", help="Run system diagnostics and exit")
+    parser.add_argument("--dry-run", action="store_true", help="Preview batch archive status without downloading")
+    parser.add_argument("--watch", action="store_true", help="Launch interactive Clipboard Watcher queue")
+    parser.add_argument("--retry-failed", action="store_true", help="Retry all failed URLs recorded in failed_urls.txt")
     parser.add_argument("urls", nargs="*", help="Direct media URLs from 1000+ supported sites (YouTube, Instagram, TikTok, Vimeo, etc.) or direct media links")
 
     args = parser.parse_args()
     configure_logging(debug=args.debug)
+    cli_logger = get_logger("cli")
+
+    if args.doctor:
+        diag = run_diagnostics(config_mgr)
+        cli_logger.debug(
+            "Diagnostics run: haustus=%s python=%s yt_dlp=%s ffmpeg_ok=%s writable=%s",
+            diag.get("haustus_version"),
+            diag.get("python_version"),
+            diag.get("yt_dlp_version"),
+            diag.get("ffmpeg_ok"),
+            diag.get("output_dir_writable"),
+        )
+        _print_doctor_report(diag)
+        return
 
     if args.speed_limit:
         config_mgr.set_default_speed_limit(args.speed_limit)
@@ -347,6 +446,28 @@ def main():
     video_quality = args.quality or "best"
     audio_format = args.audio_format.lower()
     audio_quality = args.audio_quality
+
+    if args.watch:
+        run_clipboard_watcher()
+        return
+    if args.retry_failed:
+        retry_failed_downloads(
+            output_dir=args.output,
+            cookie_file=cookie_file,
+            mode=mode,
+            video_quality=video_quality,
+            audio_format=audio_format,
+            audio_quality=audio_quality,
+            delay=args.delay,
+            use_aria2=args.aria2,
+            normalize=args.normalize,
+            transcode=args.transcode,
+            proxy=args.proxy,
+            embed_metadata=cli_embed_metadata,
+            sponsorblock=args.sponsorblock,
+            dry_run=args.dry_run,
+        )
+        return
 
     if args.instagram_stories:
         download_instagram_stories_or_highlights(
@@ -461,7 +582,7 @@ def main():
             custom_urls=custom_urls
         )
     elif args.tiktok_collection:
-        if not args.quality and not args.audio and sys.stdin.isatty():
+        if not args.dry_run and not args.quality and not args.audio and sys.stdin.isatty():
             mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
         download_urls(
             [args.tiktok_collection], output_dir=os.path.join(args.output, "tiktok_collections"),
@@ -471,7 +592,8 @@ def main():
             delay=args.delay,
             use_aria2=args.aria2, normalize=args.normalize,
             transcode=args.transcode, proxy=args.proxy,
-            is_bulk=True, clip_range=args.clip, subtitles=args.subtitles
+            is_bulk=True, clip_range=args.clip, subtitles=args.subtitles,
+            sponsorblock=args.sponsorblock, dry_run=args.dry_run
         )
     elif args.x_reposts:
         if not args.quality and not args.audio and sys.stdin.isatty():
@@ -623,7 +745,7 @@ def main():
             embed_metadata=cli_embed_metadata
         )
     elif args.playlist:
-        if not args.quality and not args.audio and sys.stdin.isatty():
+        if not args.dry_run and not args.quality and not args.audio and sys.stdin.isatty():
             mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
         download_urls(
             [args.playlist], output_dir=args.output, cookie_file=cookie_file,
@@ -634,10 +756,11 @@ def main():
             transcode=args.transcode, proxy=args.proxy,
             smart_filters=cli_smart_filters, embed_metadata=cli_embed_metadata,
             is_bulk=True, clip_range=args.clip, subtitles=args.subtitles,
-            use_archive=cli_use_archive
+            use_archive=cli_use_archive, sponsorblock=args.sponsorblock,
+            dry_run=args.dry_run
         )
     elif args.file:
-        if not args.quality and not args.audio and sys.stdin.isatty():
+        if not args.dry_run and not args.quality and not args.audio and sys.stdin.isatty():
             mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
         download_from_file(
             args.file, output_dir=args.output, cookie_file=cookie_file,
@@ -647,7 +770,8 @@ def main():
             use_aria2=args.aria2, normalize=args.normalize,
             transcode=args.transcode, proxy=args.proxy,
             smart_filters=cli_smart_filters, embed_metadata=cli_embed_metadata,
-            use_archive=cli_use_archive
+            use_archive=cli_use_archive, sponsorblock=args.sponsorblock,
+            dry_run=args.dry_run
         )
     elif args.user:
         if not args.quality and not args.audio and sys.stdin.isatty():
@@ -664,7 +788,7 @@ def main():
             use_archive=cli_use_archive
         )
     elif args.urls:
-        if not args.quality and not args.audio and sys.stdin.isatty():
+        if not args.dry_run and not args.quality and not args.audio and sys.stdin.isatty():
             if len(args.urls) == 1:
                 mode, video_quality, audio_format, audio_quality = choose_single_video_quality(args.urls[0], cookie_file=cookie_file)
             else:
@@ -678,7 +802,8 @@ def main():
             transcode=args.transcode, proxy=args.proxy,
             smart_filters=cli_smart_filters, embed_metadata=cli_embed_metadata,
             clip_range=args.clip, subtitles=args.subtitles,
-            use_archive=cli_use_archive
+            use_archive=cli_use_archive, sponsorblock=args.sponsorblock,
+            dry_run=args.dry_run
         )
     else:
         interactive_menu()

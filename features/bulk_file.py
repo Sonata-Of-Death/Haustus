@@ -38,6 +38,8 @@ def download_from_file(
     embed_metadata: bool = None,
     is_bulk: bool = False,
     use_archive: bool = None,
+    sponsorblock: str = None,
+    dry_run: bool = False,
 ):
     """Download URLs from text file."""
     path = Path(file_path)
@@ -48,7 +50,7 @@ def download_from_file(
     with open(path, "r", encoding="utf-8") as f:
         urls = f.readlines()
 
-    download_urls(
+    return download_urls(
         urls, output_dir=output_dir, browser=browser, cookie_file=cookie_file,
         mode=mode, video_quality=video_quality,
         audio_format=audio_format, audio_quality=audio_quality,
@@ -56,7 +58,8 @@ def download_from_file(
         use_aria2=use_aria2, normalize=normalize,
         transcode=transcode, proxy=proxy,
         smart_filters=smart_filters, embed_metadata=embed_metadata,
-        is_bulk=is_bulk, use_archive=use_archive
+        is_bulk=is_bulk, use_archive=use_archive,
+        sponsorblock=sponsorblock, dry_run=dry_run,
     )
 
 def run_bulk_file_menu():

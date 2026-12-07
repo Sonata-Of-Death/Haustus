@@ -186,7 +186,17 @@ def process_youtube_url(
                     sub_opts["cookiejar"] = ydl.cookiejar
 
                 sub_opts["outtmpl"] = os.path.join(playlist_dir, f"{p_idx:03d}_{uploader}_{entry_id}_{entry_title}.%(ext)s")
-                fmt_str, pps = get_ydl_format(mode=mode, video_quality=video_quality, audio_format=audio_format, audio_quality=audio_quality, embed_metadata=embed_meta)
+                fmt_str, pps = get_ydl_format(
+                    mode=mode,
+                    video_quality=video_quality,
+                    audio_format=audio_format,
+                    audio_quality=audio_quality,
+                    embed_metadata=embed_meta,
+                    audio_lang=ydl.params.get("_audio_lang"),
+                )
+                sb_pps = ydl.params.get("_sponsorblock_pps") or []
+                if sb_pps:
+                    pps = list(pps) + list(sb_pps)
                 sub_opts["format"] = fmt_str
                 if pps:
                     sub_opts["postprocessors"] = pps
@@ -231,8 +241,13 @@ def process_youtube_url(
             video_id = info.get("id") or str(int(time.time()))
             title = sanitize_filename(info.get("title") or "youtube_video")
             uploader = sanitize_filename(info.get("uploader") or info.get("channel") or "youtube_user")
+            target_dir = output_dir
+            if ydl.params.get("_organize_mode") == "by_platform_and_creator":
+                creator_name = sanitize_filename(info.get("uploader") or info.get("channel") or "Unknown", max_len=60)
+                target_dir = os.path.join(output_dir, creator_name)
+                os.makedirs(target_dir, exist_ok=True)
 
-            if is_archived(archive_set, video_id, "youtube", output_dir=output_dir, title=title, mode=mode):
+            if is_archived(archive_set, video_id, "youtube", output_dir=target_dir, title=title, mode=mode):
                 console.print(f"[bold blue]  [>>] [SKIPPED] Already downloaded previously (YouTube ID: {video_id})[/bold blue]")
                 return (RESULT_SKIPPED, 0, 1, 0)
 
@@ -243,8 +258,18 @@ def process_youtube_url(
 
             embed_meta = ydl.params.get("_embed_metadata", True)
             clean_title = sanitize_filename(info.get("title") or "youtube_video", max_len=140)
-            sub_opts["outtmpl"] = os.path.join(output_dir, f"youtube_{uploader}_{video_id}_{clean_title}.%(ext)s")
-            fmt_str, pps = get_ydl_format(mode=mode, video_quality=video_quality, audio_format=audio_format, audio_quality=audio_quality, embed_metadata=embed_meta)
+            sub_opts["outtmpl"] = os.path.join(target_dir, f"youtube_{uploader}_{video_id}_{clean_title}.%(ext)s")
+            fmt_str, pps = get_ydl_format(
+                mode=mode,
+                video_quality=video_quality,
+                audio_format=audio_format,
+                audio_quality=audio_quality,
+                embed_metadata=embed_meta,
+                audio_lang=ydl.params.get("_audio_lang"),
+            )
+            sb_pps = ydl.params.get("_sponsorblock_pps") or []
+            if sb_pps:
+                pps = list(pps) + list(sb_pps)
             sub_opts["format"] = fmt_str
             if pps:
                 sub_opts["postprocessors"] = pps
@@ -260,9 +285,9 @@ def process_youtube_url(
                 console.print(f"[bold green]  [VIDEO] Downloading YouTube video {q_label}: {clean_title}[/bold green]")
 
             ret = _download_youtube_with_anon_fallback(url, sub_opts, "YouTube cookie session rejected")
-            if ret == 0 and check_disk_presence(output_dir, video_id):
+            if ret == 0 and check_disk_presence(target_dir, video_id):
                 _maybe_tag_youtube_audio(
-                    output_dir,
+                    target_dir,
                     video_id,
                     mode,
                     embed_meta,

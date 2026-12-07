@@ -23,6 +23,7 @@ from core.constants import (
     PLATFORMS_REGISTRY,
 )
 from core.instances import config_mgr
+from core.ui_bridge import register_ui_handlers
 
 # Configure UTF-8 console encoding.
 if hasattr(sys.stdout, "reconfigure"):
@@ -469,3 +470,8 @@ def print_summary_table(total: int, succeeded: int, skipped: int, failed: int, o
     console.print()
 
 BOX_STYLES = get_box_styles()
+
+register_ui_handlers(
+    printer=lambda msg="": console.print(msg),
+    clearer=lambda: clear_terminal(),
+)

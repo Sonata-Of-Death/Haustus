@@ -3,6 +3,7 @@ import json
 import os
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import requests
 import yt_dlp
@@ -188,6 +189,7 @@ def process_instagram_post(
                 pass
 
         saved_count = 0
+        photo_tasks: list[tuple[int, str, str]] = []
         for idx, entry in enumerate(entries_list, 1):
             entry_id = entry.get("id") or f"{post_id}_{idx}"
             if has_instagram_video(entry):
@@ -211,9 +213,26 @@ def process_instagram_post(
                 img_url = get_instagram_best_image_url(entry)
                 if img_url:
                     img_path = os.path.join(post_folder, f"{idx:02d}_{entry_id}.jpg")
-                    console.print(f"    [>] [{idx}/{len(entries_list)}] Downloading photo {idx:02d}.jpg (max resolution)...")
-                    if download_file(img_url, img_path, session, progress_callback=prog_cb):
-                        saved_count += 1
+                    photo_tasks.append((idx, img_url, img_path))
+
+        if len(photo_tasks) > 1:
+            console.print(f"    [>] Downloading {len(photo_tasks)} carousel photos in parallel (max resolution)...")
+            with ThreadPoolExecutor(max_workers=4) as executor:
+                futures = {
+                    executor.submit(download_file, img_url, img_path, session): idx
+                    for idx, img_url, img_path in photo_tasks
+                }
+                for fut in as_completed(futures):
+                    try:
+                        if fut.result():
+                            saved_count += 1
+                    except Exception:
+                        pass
+        elif photo_tasks:
+            idx, img_url, img_path = photo_tasks[0]
+            console.print(f"    [>] [{idx}/{len(entries_list)}] Downloading photo {idx:02d}.jpg (max resolution)...")
+            if download_file(img_url, img_path, session, progress_callback=prog_cb):
+                saved_count += 1
 
         if saved_count > 0 and (check_disk_presence(output_dir, post_id) or check_disk_presence(post_folder, post_id) or any(os.scandir(post_folder))):
             add_to_archive(archive_path, post_id, "instagram")

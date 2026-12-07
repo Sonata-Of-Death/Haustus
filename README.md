@@ -10,7 +10,7 @@
 <p align="center">
   <a href="https://github.com/Sonata-Of-Death/Haustus/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Sonata-Of-Death/Haustus/ci.yml?branch=main&label=CI&labelColor=1B1917&style=for-the-badge" height="28"></a>
   <img alt="license" src="https://img.shields.io/badge/license-MIT-E87A24?labelColor=1B1917&style=for-the-badge" height="28">
-  <img alt="version" src="https://img.shields.io/badge/version-1.1.0-C8A96E?labelColor=1B1917&style=for-the-badge" height="28">
+  <img alt="version" src="https://img.shields.io/badge/version-1.2.0-C8A96E?labelColor=1B1917&style=for-the-badge" height="28">
   <img alt="python" src="https://img.shields.io/badge/python-3.10+-C8A96E?labelColor=1B1917&style=for-the-badge" height="28">
 </p>
 
@@ -112,6 +112,9 @@ haustus "https://www.youtube.com/watch?v=..."
   - Windows: `winget install aria2` or `choco install aria2`
   - macOS: `brew install aria2`
   - Linux: `sudo apt install aria2`
+- **Clipboard Watcher (`--watch`)** *(Disabled by default)*: Reads your clipboard **only while Haustus is open in an active terminal** (never runs as a hidden background OS daemon; stops immediately on `[Q]`/`[Esc]`).
+  - Windows & macOS: Works out of the box (Win32 API / `pbpaste`).
+  - Linux: Requires `wl-clipboard` (`wl-paste`), `xclip`, or `xsel` inside an active Wayland/X11 display session; not supported on headless servers without a display (`haustus --doctor` reports active clipboard status).
 
 ---
 
@@ -124,9 +127,11 @@ haustus
 ```
 - **Arrow Keys (`Up` / `Down`)** or **`W` / `S`**: Move selection.
 - **Single Enter**: Confirm selection.
-- **Number Keys (`0` - `9`)**: Quick jump to numbered item.
+- **Number / Hotkey Keys (`0` - `9`, `A` - `C`)**: Quick jump to `[A]` Clipboard Watcher, `[B]` Local Media Tools, `[C]` History & Retry Failed, or numbered download/settings workflows.
 - **`[H]` or `[?]`**: Open / close keyboard shortcuts help overlay.
 - **`[Esc]`**: Return to previous menu or abort prompt.
+
+> **New in 1.2.0:** Configure **Smart Auto-Organize** (`flat`, `by_platform`, `by_platform_and_creator`), **SponsorBlock** (`disabled`, `sponsors_only`, `all_non_music`), **Preferred Audio/Subtitle Languages**, and **Clipboard Watcher** directly inside **Settings (`9`)**. Use **Local Media Tools (`B`)** for offline audio extraction, format conversion, HEVC/AV1 compression, trimming, EBU R128 mastering, and metadata/cover-art editing.
 
 ### 2. Common CLI Commands
 
@@ -180,6 +185,24 @@ haustus --reddit-subreddit "EarthPorn" --reddit-sort top --reddit-timeframe week
 haustus --spotify-playlist "https://open.spotify.com/playlist/..." --audio-quality 320
 ```
 
+#### Workstation Tools, Diagnostics & Dry-Run (1.2.0)
+```bash
+# Run system diagnostics (Python, yt-dlp, FFmpeg, aria2c, Mutagen, writable paths)
+haustus --doctor
+
+# Preview batch archive vs. pending status without downloading
+haustus -f links.txt --dry-run
+
+# Launch live interactive Clipboard Watcher queue (disabled by default; active only while open)
+haustus --watch
+
+# Retry all failed URLs from failed_urls.txt
+haustus --retry-failed
+
+# Download with SponsorBlock segment removal
+haustus "https://www.youtube.com/watch?v=..." --sponsorblock all_non_music
+```
+
 ---
 
 ## Command Line Arguments Reference
@@ -207,6 +230,12 @@ haustus --spotify-playlist "https://open.spotify.com/playlist/..." --audio-quali
 | | `--items` | Specify playlist item indices or range (e.g. `1,3,5-10`) | None |
 | | `--archive` | Force checking download history archive | None |
 | | `--no-archive` | Force ignoring download history archive | None |
+| | `--sponsorblock` | SponsorBlock removal mode (`sponsors_only`, `all_non_music`, `disabled`) | Config default |
+| | `--doctor` | Run system diagnostics and exit | `False` |
+| | `--dry-run` | Preview batch archive status without downloading | `False` |
+| | `--watch` | Launch interactive Clipboard Watcher queue | `False` |
+| | `--retry-failed` | Retry all failed URLs recorded in `failed_urls.txt` | `False` |
+| | `--debug` | Enable verbose debug logging to private `haustus.log` | `False` |
 | | `--saved` | Download all saved posts from authenticated Instagram account | `False` |
 | | `--instagram-stories` | Download active 24h Instagram Stories for username | None |
 | | `--instagram-highlights` | Download Instagram Story Highlights for username | None |

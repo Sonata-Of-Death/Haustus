@@ -1,7 +1,49 @@
 """Global constants, network headers, and platform registry."""
+import importlib.metadata
+import os
+import re
+
 APP_NAME = "Haustus"
 APP_TITLE = "HAUSTUS"
 APP_DESCRIPTION = "Haustus - Bulk Media & Audio Downloader"
+
+
+def _format_worldline(version: str) -> str:
+    """Format package version for the A7 worldline banner token."""
+    cleaned = str(version or "").strip().lstrip("vV")
+    parts = [p for p in cleaned.split(".") if p != ""]
+    if len(parts) >= 3:
+        if parts[2] == "0":
+            return f"{parts[0]}.{parts[1]}"
+        return f"{parts[0]}.{parts[1]}.{parts[2]}"
+    if len(parts) == 2:
+        return f"{parts[0]}.{parts[1]}"
+    return cleaned or "1.1"
+
+
+def _resolve_worldline() -> str:
+    """Resolve the active version from local pyproject.toml or installed package metadata."""
+    ver = ""
+    is_installed_pkg = any(seg in os.path.abspath(__file__).lower() for seg in ("site-packages", "dist-packages"))
+    pyproject_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "pyproject.toml",
+    )
+    if not is_installed_pkg and os.path.isfile(pyproject_path):
+        try:
+            with open(pyproject_path, "r", encoding="utf-8") as f:
+                match = re.search(r'^version\s*=\s*"([^"]+)"', f.read(), re.MULTILINE)
+            if match:
+                ver = match.group(1)
+        except OSError:
+            pass
+    if not ver:
+        try:
+            ver = importlib.metadata.version("haustus")
+        except Exception:
+            pass
+    return _format_worldline(ver or "1.2.0")
+
 
 # Terminal palette and UI theme tokens.
 A7_SIGNAL = "#E87A24"
@@ -13,7 +55,7 @@ A7_BRASS = "#C8A96E"
 A7_TEXT = "#EAE3D5"
 A7_HAIRLINE = "#332E2A"
 A7_SURFACE = "#1B1917"
-A7_WORLDLINE = "1.0"
+A7_WORLDLINE = _resolve_worldline()
 A7_OPUS = "01"
 
 HEADERS = {
