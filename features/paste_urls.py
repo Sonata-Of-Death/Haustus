@@ -24,7 +24,7 @@ def run_paste_urls_menu():
     """Run interactive URL paste workflow."""
     clear_terminal()
     console.print("[bold cyan]Paste your URLs below (press Enter on empty line or [Esc] to finish/cancel):[/bold cyan]")
-    lines = []
+    lines: list[str] = []
     while True:
         line = ask_input(f"URL #{len(lines)+1} (or Enter to finish)")
         if line is None:

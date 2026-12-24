@@ -133,7 +133,7 @@ def extract_instagram_info(
             if info:
                 return info, is_single
             last_err = auth_err or last_err
-        ydl._last_ig_error = last_err  # type: ignore[attr-defined]
+        ydl._last_ig_error = last_err
         return None, False
 
     # auth_required or explicit cookies already attached: try authenticated first, then anonymous.
@@ -145,7 +145,7 @@ def extract_instagram_info(
         if info:
             return info, is_single
         last_err = anon_err or last_err
-    ydl._last_ig_error = last_err  # type: ignore[attr-defined]
+    ydl._last_ig_error = last_err
     return None, False
 
 def process_instagram_post(
@@ -457,7 +457,7 @@ def fetch_instagram_saved_posts_urls(session: requests.Session) -> list[str]:
 
     while True:
         url = "https://www.instagram.com/api/v1/feed/saved/posts/"
-        params = {}
+        params: dict[str, str] = {}
         if next_max_id:
             params["max_id"] = next_max_id
 
@@ -657,8 +657,8 @@ def fetch_instagram_reposted_posts_urls(session: requests.Session) -> list[str]:
         return []
 
     console.print("[bold cyan][*] Fetching reposted posts & reels from your Instagram account...[/bold cyan]")
-    reposted_urls = []
-    seen_codes = set()
+    reposted_urls: list[str] = []
+    seen_codes: set[str] = set()
 
     candidate_endpoints = [
         f"https://www.instagram.com/api/v1/feed/user/{user_id}/reposts/",
@@ -667,10 +667,10 @@ def fetch_instagram_reposted_posts_urls(session: requests.Session) -> list[str]:
     ]
 
     for endpoint in candidate_endpoints:
-        next_max_id = None
+        next_max_id: str | None = None
         page = 1
         while True:
-            params = {}
+            params: dict[str, str] = {}
             if next_max_id:
                 params["max_id"] = next_max_id
 
@@ -692,8 +692,14 @@ def fetch_instagram_reposted_posts_urls(session: requests.Session) -> list[str]:
                     break
 
                 for item in items:
-                    node = item.get("node") if isinstance(item, dict) and "node" in item else item
+                    if not isinstance(item, dict):
+                        continue
+                    node = item.get("node") if "node" in item else item
+                    if not isinstance(node, dict):
+                        continue
                     media = node.get("media") or node.get("reposted_media") or node
+                    if not isinstance(media, dict):
+                        continue
                     code = media.get("code") or media.get("shortcode")
                     if code and code not in seen_codes:
                         seen_codes.add(code)

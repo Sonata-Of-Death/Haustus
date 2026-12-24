@@ -42,10 +42,17 @@ jobs:
         run: |
           ruff check .
 
-      - name: Execute Unit Test Suite
+      - name: Static Type Check (mypy)
+        if: runner.os == 'Linux' && matrix.python-version == '3.12'
         run: |
-          python -m unittest discover -s tests
+          python -m mypy core features platforms ui haustus.py
 
-      - name: Verify Package Build
+      - name: Execute Unit Test Suite with Coverage
+        run: |
+          python -m coverage run -m unittest discover -s tests
+          python -m coverage report
+
+      - name: Verify Package Build & Metadata
         run: |
           python -m build
+          python -m twine check dist/*

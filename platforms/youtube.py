@@ -384,7 +384,7 @@ def process_youtube_url(
                 return (RESULT_DOWNLOADED, 1, 0, 0)
 
             if err_msg:
-                ydl._last_yt_error = err_msg  # type: ignore[attr-defined]
+                ydl._last_yt_error = err_msg
                 if dashboard:
                     dashboard.add_log("[FAIL]", f"{clean_title}: {err_msg}")
             return (RESULT_FAILED, 0, 0, 1)

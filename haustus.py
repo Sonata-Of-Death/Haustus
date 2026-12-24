@@ -408,18 +408,17 @@ def main():
     if args.speed_limit:
         config_mgr.set_default_speed_limit(args.speed_limit)
 
-    cli_smart_filters = {}
+    filters_dict: dict[str, object] = {}
     if args.items:
-        cli_smart_filters["items"] = args.items
-        cli_smart_filters["items_label"] = args.items
+        filters_dict["items"] = args.items
+        filters_dict["items_label"] = args.items
     if args.count_limit:
-        cli_smart_filters["count_limit"] = args.count_limit
+        filters_dict["count_limit"] = args.count_limit
     if args.date_after:
-        cli_smart_filters["date_after"] = args.date_after
+        filters_dict["date_after"] = args.date_after
     if args.shorts_only:
-        cli_smart_filters["shorts_only"] = True
-    if not cli_smart_filters:
-        cli_smart_filters = None
+        filters_dict["shorts_only"] = True
+    cli_smart_filters: dict | None = filters_dict or None
 
     cli_use_archive = None
     if args.no_archive:
@@ -629,7 +628,7 @@ def main():
             audio_format=audio_format,
             audio_quality=audio_quality,
             smart_filters=cli_smart_filters,
-            embed_metadata=cli_embed_metadata
+            embed_metadata=True if cli_embed_metadata is None else cli_embed_metadata
         )
     elif args.reddit_saved or args.reddit_upvoted or args.reddit_subreddit:
         if not args.quality and not args.audio and sys.stdin.isatty():
@@ -648,7 +647,7 @@ def main():
             audio_quality=audio_quality,
             delay=args.delay,
             smart_filters=cli_smart_filters,
-            embed_metadata=cli_embed_metadata
+            embed_metadata=True if cli_embed_metadata is None else cli_embed_metadata
         )
     elif args.facebook_saved:
         if not args.quality and not args.audio and sys.stdin.isatty():
@@ -733,7 +732,7 @@ def main():
             audio_quality=audio_quality,
             delay=args.delay,
             smart_filters=cli_smart_filters,
-            embed_metadata=cli_embed_metadata
+            embed_metadata=True if cli_embed_metadata is None else cli_embed_metadata
         )
     elif args.playlist:
         if not args.dry_run and not args.quality and not args.audio and sys.stdin.isatty():

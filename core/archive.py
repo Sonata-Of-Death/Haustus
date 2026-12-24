@@ -77,8 +77,8 @@ RESULT_DOWNLOADED = "DOWNLOADED"
 RESULT_SKIPPED = "SKIPPED"
 RESULT_FAILED = "FAILED"
 
-_missing_file_session_decision = None
-_missing_file_decisions = {}
+_missing_file_session_decision: str | None = None
+_missing_file_decisions: dict[str, str] = {}
 
 def sanitize_filename(name: str, max_len: int = 180) -> str:
     """Sanitize string for safe cross-platform file naming."""
@@ -312,6 +312,7 @@ def check_disk_presence(
         return False
 
     target_mode = (mode or "").lower()
+    valid_exts: tuple[str, ...]
     if target_mode == "video":
         valid_exts = VIDEO_EXTS
         check_dirs = True
@@ -786,6 +787,7 @@ def tag_audio_metadata(
                 import base64
 
                 from mutagen.flac import Picture
+                audio: object
                 if ext == ".opus":
                     from mutagen.oggopus import OggOpus
                     audio = OggOpus(file_path)

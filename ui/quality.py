@@ -425,7 +425,7 @@ def choose_single_video_quality(url: str, cookie_file: str = None) -> tuple[str,
     duration_val = None
     duration_str = "-"
     upload_date_str = "-"
-    formats_info = []
+    formats_info: list = []
     extracted_info = None
 
     platform_key = None
@@ -556,7 +556,7 @@ def prompt_smart_filters() -> dict | None:
     if filter_choice in ("none", "cancel", "0", "back"):
         return None
 
-    filters = {}
+    filters: dict[str, object] = {}
 
     date_choice = interactive_select(
         "DATE FILTER",
@@ -675,7 +675,7 @@ def resolve_embed_metadata() -> bool:
     )
     return bool(choice) if choice is not None else True
 
-def resolve_output_dir(prompt_override: bool = False) -> str:
+def resolve_output_dir(prompt_override: bool = False) -> str | None:
     """Determine destination output directory."""
     default_dir = config_mgr.get_default_output_dir()
     os.makedirs(default_dir, exist_ok=True)

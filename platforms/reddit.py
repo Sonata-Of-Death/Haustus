@@ -203,7 +203,7 @@ def process_reddit_post(
     if post_data and (post_data.get("is_gallery") or post_data.get("media_metadata")):
         return download_reddit_gallery(post_data, output_dir, session, archive_path, archive_set)
 
-    target_media_url = (post_data.get("url_overridden_by_dest") or post_data.get("url")) if post_data else url
+    target_media_url = str((post_data.get("url_overridden_by_dest") or post_data.get("url")) if post_data else url) or url
     is_img = any(target_media_url.lower().endswith(ext) for ext in (".jpg", ".jpeg", ".png", ".webp", ".gif")) or "i.redd.it" in target_media_url
 
     if is_img and post_data and not post_data.get("is_video"):
@@ -322,7 +322,7 @@ def fetch_reddit_feed_posts(
         sub_name = re.sub(r"^(?:https?://[^/]+/)?(?:r/)?", "", clean_target).strip("/")
         base_url = f"https://old.reddit.com/r/{sub_name}/{sort}.json?t={timeframe}"
 
-    collected_posts = []
+    collected_posts: list[dict] = []
     after_token = None
     max_to_fetch = limit if limit and limit > 0 else 50
 
@@ -423,8 +423,9 @@ def download_reddit_feed(
                 except Exception:
                     pass
             if smart_filters.get("shorts_only") or smart_filters.get("max_duration"):
-                max_sec = 60 if smart_filters.get("shorts_only") else smart_filters.get("max_duration")
-                if p.get("duration") and p.get("duration") > max_sec:
+                max_sec = 60 if smart_filters.get("shorts_only") else int(smart_filters.get("max_duration") or 0)
+                dur = p.get("duration")
+                if max_sec > 0 and dur is not None and dur > max_sec:
                     continue
         filtered_posts.append(p)
 
@@ -443,7 +444,7 @@ def download_reddit_feed(
         if cj:
             session.cookies.update(cj)
 
-    fmt_str, pps = get_ydl_format(mode=mode, video_quality=video_quality, audio_format=audio_format, audio_quality=audio_quality, embed_metadata=embed_metadata)
+    fmt_str, pps = get_ydl_format(mode=mode, video_quality=video_quality, audio_format=audio_format, audio_quality=audio_quality, embed_metadata=bool(embed_metadata))
     ydl_opts = {
         "format": fmt_str,
         "merge_output_format": "mp4",

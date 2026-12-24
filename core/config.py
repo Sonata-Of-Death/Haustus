@@ -595,7 +595,7 @@ class ConfigManager:
         cj = http.cookiejar.MozillaCookieJar()
         try:
             normalized = self._normalize_netscape_cookie_str(data)
-            cj._really_load(io.StringIO(normalized), "<config.json>", ignore_discard=True, ignore_expires=True)
+            cj._really_load(io.StringIO(normalized), "<config.json>", ignore_discard=True, ignore_expires=True)  # type: ignore[attr-defined]
             return cj
         except Exception:
             return None

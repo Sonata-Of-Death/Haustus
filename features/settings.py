@@ -191,32 +191,32 @@ def manage_cookies_menu(cfg: ConfigManager):
                     continue
                 console.print(f"[bold cyan][*] Verifying {plat.upper()} profiles...[/bold cyan]")
                 for p in profiles:
-                    f = p["file"]
-                    if not os.path.isfile(f):
+                    pf_path = p["file"]
+                    if not os.path.isfile(pf_path):
                         console.print(f"  Profile '{p['name']}': [bold red]Session file missing[/bold red]")
                         continue
                     if plat == "instagram":
-                        ok, msg = verify_instagram_session(f)
+                        ok, msg = verify_instagram_session(pf_path)
                     elif plat == "tiktok":
-                        ok, msg = verify_tiktok_session(f)
+                        ok, msg = verify_tiktok_session(pf_path)
                     elif plat == "youtube":
-                        ok, msg = verify_youtube_session(f)
+                        ok, msg = verify_youtube_session(pf_path)
                     elif plat in ("x", "twitter"):
-                        ok, msg = verify_x_session(f)
+                        ok, msg = verify_x_session(pf_path)
                     elif plat in ("sc", "snd", "soundcloud"):
-                        ok, msg = verify_soundcloud_session(f)
+                        ok, msg = verify_soundcloud_session(pf_path)
                     elif plat in ("rd", "reddit"):
-                        ok, msg = verify_reddit_session(f)
+                        ok, msg = verify_reddit_session(pf_path)
                     elif plat in ("fb", "facebook"):
-                        ok, msg = verify_facebook_session(f)
+                        ok, msg = verify_facebook_session(pf_path)
                     elif plat in ("pin", "pinterest"):
-                        ok, msg = verify_pinterest_session(f)
+                        ok, msg = verify_pinterest_session(pf_path)
                     elif plat in ("ttv", "twitch"):
-                        ok, msg = verify_twitch_session(f)
+                        ok, msg = verify_twitch_session(pf_path)
                     elif plat in ("th", "thread", "threads"):
-                        ok, msg = verify_threads_session(f)
+                        ok, msg = verify_threads_session(pf_path)
                     elif plat in ("sp", "spotify"):
-                        ok, msg = verify_spotify_session(f)
+                        ok, msg = verify_spotify_session(pf_path)
                     st = "[bold green][ACTIVE][/bold green]" if ok else "[bold yellow][FAILED][/bold yellow]"
                     console.print(f"  Profile '{p['name']}': {st} - {msg}")
                 pause_prompt("Press [Enter] to continue...")
@@ -233,7 +233,7 @@ def manage_cookies_menu(cfg: ConfigManager):
 
 def _select_audio_language(cfg: ConfigManager) -> None:
     """Prompt for preferred audio track language ISO code."""
-    opts = [
+    opts: list[dict] = [
         {"key": "1", "title": "Default / Auto (No Preference)", "desc": "Use platform default audio track", "value": None},
         {"key": "2", "title": "English (en)", "desc": "Prefer English audio track when multi-audio exists", "value": "en"},
         {"key": "3", "title": "Arabic (ar)", "desc": "Prefer Arabic audio track when multi-audio exists", "value": "ar"},
@@ -264,7 +264,7 @@ def _select_audio_language(cfg: ConfigManager) -> None:
 
 def _select_subtitle_languages(cfg: ConfigManager) -> None:
     """Prompt for preferred subtitle language patterns."""
-    opts = [
+    opts: list[dict] = [
         {"key": "1", "title": "English + Arabic [en.*, ar.*] (Default)", "desc": "Download English and Arabic subtitles", "value": ["en.*", "ar.*"]},
         {"key": "2", "title": "English Only [en.*]", "desc": "Download English subtitles only", "value": ["en.*"]},
         {"key": "3", "title": "Arabic Only [ar.*]", "desc": "Download Arabic subtitles only", "value": ["ar.*"]},
@@ -296,7 +296,7 @@ def _select_subtitle_languages(cfg: ConfigManager) -> None:
 
 def _select_sponsorblock_mode(cfg: ConfigManager) -> None:
     """Prompt for SponsorBlock segment skipping mode."""
-    opts = [
+    opts: list[dict] = [
         {"key": "1", "title": "Disabled [Default]", "desc": "Keep all video segments untouched", "value": "disabled"},
         {"key": "2", "title": "Sponsors Only", "desc": "Remove paid sponsor segments via SponsorBlock", "value": "sponsors_only"},
         {"key": "3", "title": "All Non-Music Segments", "desc": "Remove sponsor, selfpromo, interaction, intro, outro, music_offtopic", "value": "all_non_music"},
@@ -414,7 +414,7 @@ def manage_quality_menu(cfg: ConfigManager):
 
 def _select_organize_mode(cfg: ConfigManager) -> None:
     """Prompt for output directory organization mode."""
-    opts = [
+    opts: list[dict] = [
         {"key": "1", "title": "Flat [Default]", "desc": "Save all files directly inside the output directory", "value": "flat"},
         {"key": "2", "title": "By Platform", "desc": "Group downloads into <output>/<Platform>/ subfolders", "value": "by_platform"},
         {"key": "3", "title": "By Platform & Creator", "desc": "Group downloads into <output>/<Platform>/<Creator>/ subfolders", "value": "by_platform_and_creator"},
@@ -884,7 +884,7 @@ def manage_configuration_menu(cfg: ConfigManager):
                 t_act.add_column(ratio=1)
 
             for row_idx in range(2):
-                row_cells = []
+                row_cells: list[Text | str] = []
                 for col_idx in range(5):
                     idx = row_idx * 5 + col_idx
                     if idx < len(settings_actions):
@@ -911,7 +911,7 @@ def manage_configuration_menu(cfg: ConfigManager):
                 ("Selected: ", f"dim {A7_MUTED}"),
                 (f"[{active_item['key']}] {active_item['label']}", f"bold {A7_SIGNAL}"),
                 ("  -  ", f"dim {A7_MUTED}"),
-                (active_item["desc"], f"{A7_BRASS}" if active_item.get("danger") else f"{A7_TEXT}")
+                (str(active_item["desc"]), f"{A7_BRASS}" if active_item.get("danger") else f"{A7_TEXT}")
             )
 
             act_box = Table.grid(expand=True)

@@ -74,7 +74,7 @@ def run_single_video_menu():
 
     pf = run_preflight_screen(
         target_label=video_url,
-        platform=plat,
+        platform=plat or "auto",
         is_single=True,
         single_url=video_url,
         cookie_file=c_file,

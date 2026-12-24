@@ -109,8 +109,8 @@ def process_tiktok_post(
     embed_meta = ydl.params.get("_embed_metadata", True)
     clean_title = sanitize_filename(title, max_len=140) if title else (post_id or "tiktok_audio")
     if mode == "audio":
-        if images and isinstance(images, list) and len(images) > 0:
-            music_url = data.get("music")
+        if data and images and isinstance(images, list) and len(images) > 0:
+            music_url = data.get("music") if data else None
             if music_url:
                 music_file = os.path.join(output_dir, f"tiktok_{uploader}_{post_id}_{clean_title}.{audio_format}")
                 console.print(f"[bold magenta]  [AUDIO] Downloading TikTok background music ({audio_format.upper()})...[/bold magenta]")
@@ -170,7 +170,7 @@ def process_tiktok_post(
 
         console.print(f"[bold blue]  [FOLDER] Detected TikTok Photo Slideshow ({len(images)} photos). Folder: {folder_name}/[/bold blue]")
 
-        if title.strip():
+        if title.strip() and data:
             try:
                 with open(os.path.join(post_folder, "caption.txt"), "w", encoding="utf-8") as f:
                     f.write(data.get("title") or "")
@@ -184,7 +184,7 @@ def process_tiktok_post(
             if download_file(img_url, img_path, session, progress_callback=prog_cb):
                 saved_imgs += 1
 
-        music_url = data.get("music")
+        music_url = data.get("music") if data else None
         if music_url:
             music_path = os.path.join(post_folder, "audio_track.mp3")
             console.print("    [AUDIO] Downloading background music track...")
@@ -228,7 +228,7 @@ def process_tiktok_post(
         console.print(f"    [dim][!] yt-dlp direct download warning: {e}. Trying fallback...[/dim]")
 
     if not video_downloaded and data and data.get("play"):
-        play_url = data.get("play")
+        play_url = str(data["play"])
         video_file = os.path.join(output_dir, f"tiktok_{uploader}_{post_id}_{clean_title}.mp4")
         console.print("    [>] Downloading unwatermarked video via high-speed stream...")
         if download_file(play_url, video_file, session, progress_callback=prog_cb):
@@ -289,7 +289,7 @@ def fetch_tiktok_saved_videos_urls(session: requests.Session) -> list[str]:
             params["secUid"] = sec_uid
 
         try:
-            resp = session.get("https://www.tiktok.com/api/user/collect/item_list/", headers=headers, params=params, timeout=25)
+            resp = session.get("https://www.tiktok.com/api/user/collect/item_list/", headers=headers, params=params, timeout=25)  # type: ignore[arg-type]
             if resp.status_code != 200:
                 console.print(f"[bold yellow][!] HTTP {resp.status_code} from TikTok collect API.[/bold yellow]")
                 break
@@ -344,7 +344,7 @@ def fetch_tiktok_saved_videos_urls(session: requests.Session) -> list[str]:
                 params["secUid"] = sec_uid
 
             try:
-                resp = session.get("https://www.tiktok.com/api/favorite/item_list/", headers=headers, params=params, timeout=25)
+                resp = session.get("https://www.tiktok.com/api/favorite/item_list/", headers=headers, params=params, timeout=25)  # type: ignore[arg-type]
                 if resp.status_code != 200:
                     break
                 data = resp.json()
@@ -558,7 +558,7 @@ def fetch_tiktok_reposted_videos_urls(session: requests.Session) -> list[str]:
                 params["secUid"] = sec_uid
 
             try:
-                resp = session.get(endpoint, headers=headers, params=params, timeout=25)
+                resp = session.get(endpoint, headers=headers, params=params, timeout=25)  # type: ignore[arg-type]
                 if resp.status_code != 200:
                     break
                 data = resp.json()

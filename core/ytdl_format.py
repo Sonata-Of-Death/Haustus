@@ -1,5 +1,6 @@
 """yt-dlp format string builders and resilient network defaults."""
 import re
+from typing import Any
 
 DEFAULT_YTDL_NETWORK_OPTS = {
     "socket_timeout": 30,
@@ -45,7 +46,7 @@ def get_ydl_format(
     clean_lang = re.sub(r"[^a-zA-Z0-9_-]", "", audio_lang.strip()) if isinstance(audio_lang, str) and audio_lang.strip() else ""
 
     if mode == "audio":
-        pps = []
+        pps: list[dict[str, Any]] = []
         preferred_q = "0" if str(audio_quality).lower() == "best" else str(audio_quality)
         pps.append({
             "key": "FFmpegExtractAudio",

@@ -29,7 +29,7 @@ from core.ui_bridge import register_ui_handlers
 if hasattr(sys.stdout, "reconfigure"):
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
     except (IOError, OSError, AttributeError):
         pass
 
@@ -370,9 +370,9 @@ def get_key() -> str:
         import termios
         import tty
         fd = sys.stdin.fileno()
-        old_settings = termios.tcgetattr(fd)
+        old_settings = termios.tcgetattr(fd)  # type: ignore[attr-defined]
         try:
-            tty.setraw(fd)
+            tty.setraw(fd)  # type: ignore[attr-defined]
             ch = sys.stdin.read(1)
             if ch == "\x1b":
                 ch2 = sys.stdin.read(2)
@@ -393,7 +393,7 @@ def get_key() -> str:
                 raise KeyboardInterrupt
             return normalize_hotkey_char(ch)
         finally:
-            termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+            termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)  # type: ignore[attr-defined]
 
 def make_progress_bar(percent: float, width: int = 24) -> Text:
     p = max(0.0, min(100.0, float(percent)))
@@ -507,7 +507,11 @@ def print_summary_table(
 
 BOX_STYLES = get_box_styles()
 
+def _default_ui_printer(msg: Any = "") -> None:
+    console.print(msg)
+
+
 register_ui_handlers(
-    printer=lambda msg="": console.print(msg),
-    clearer=lambda: clear_terminal(),
+    printer=_default_ui_printer,
+    clearer=clear_terminal,
 )

@@ -226,6 +226,7 @@ def select_menu(
             else:
                 det_panel = None
 
+            body_grid: Any
             if det_panel and not is_narrow:
                 body_grid = Table.grid(expand=True)
                 body_grid.add_column(ratio=1)
@@ -420,7 +421,7 @@ def select_platform_grid(breadcrumb: str = "Settings  >  Cookies  >  Platform", 
             grid.add_column(ratio=1)
 
             for r in range(4):
-                row_cells = []
+                row_cells: list[Any] = []
                 for c in range(3):
                     idx = r * 3 + c
                     if idx < len(PLATFORMS_REGISTRY):
@@ -786,9 +787,9 @@ def ask_input(prompt_text: str, default: str = "") -> str | None:
         import termios
         import tty
         fd = sys.stdin.fileno()
-        old_settings = termios.tcgetattr(fd)
+        old_settings = termios.tcgetattr(fd)  # type: ignore[attr-defined]
         try:
-            tty.setraw(fd)
+            tty.setraw(fd)  # type: ignore[attr-defined]
             while True:
                 ch = sys.stdin.read(1)
                 if ch == "\x1b":
@@ -814,7 +815,7 @@ def ask_input(prompt_text: str, default: str = "") -> str | None:
                     sys.stdout.write(ch)
                     sys.stdout.flush()
         finally:
-            termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+            termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)  # type: ignore[attr-defined]
 
 
 register_ui_handlers(

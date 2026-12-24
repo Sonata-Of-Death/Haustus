@@ -358,6 +358,8 @@ class MediaMaestro:
             audio.add_tags()
         except Exception:
             logger.debug("Suppressed error in _tag_mp3_file add_tags", exc_info=True)
+        if audio.tags is None:
+            return False
         audio.tags.add(TIT2(encoding=3, text=title))
         audio.tags.add(TPE1(encoding=3, text=artist))
         audio.tags.add(TALB(encoding=3, text=album))
@@ -442,6 +444,8 @@ class MediaMaestro:
             wav.add_tags()
         except Exception:
             logger.debug("WAVE tags already initialized", exc_info=True)
+        if wav.tags is None:
+            return False
         wav.tags.add(TIT2(encoding=3, text=title))
         wav.tags.add(TPE1(encoding=3, text=artist))
         wav.tags.add(TALB(encoding=3, text=album))

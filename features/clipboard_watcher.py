@@ -3,6 +3,7 @@ import os
 import select
 import sys
 import time
+from typing import Any
 
 from rich.live import Live
 from rich.panel import Panel
@@ -102,7 +103,7 @@ def _build_watcher_screen(
     cursor_idx: int,
     paused: bool,
     status_line: str,
-) -> Table:
+) -> Any:
     """Render the live Rich Clipboard Watcher TUI screen."""
     mode = config_mgr.get_clipboard_watcher_mode()
     scope = config_mgr.get_clipboard_watcher_scope()
@@ -329,8 +330,8 @@ def run_clipboard_watcher() -> None:
         import tty
 
         fd = sys.stdin.fileno()
-        posix_old = termios.tcgetattr(fd)
-        tty.setcbreak(fd)
+        posix_old = termios.tcgetattr(fd)  # type: ignore[attr-defined]
+        tty.setcbreak(fd)  # type: ignore[attr-defined]
 
     try:
         with Live(
@@ -380,4 +381,4 @@ def run_clipboard_watcher() -> None:
         if posix_old is not None:
             import termios
 
-            termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, posix_old)
+            termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, posix_old)  # type: ignore[attr-defined]

@@ -183,8 +183,8 @@ def check_cancel_requested() -> bool:
                 else:
                     console.print("[bold green][RESUMING] Download continuing...[/bold green]\n")
     elif os.name == "posix" and sys.stdin.isatty():
-        ch = _read_posix_char_nonblocking()
-        if ch == "\x1b":
+        ch_p = _read_posix_char_nonblocking()
+        if ch_p == "\x1b":
             console.print("[bold yellow][!] [ESC] Detected: Process pause / abort requested.[/bold yellow]")
             if interactive_confirm("Are you sure you want to abort the current download process?", default=False):
                 console.print("[bold red][CANCELLED] Download aborted by user.[/bold red]")
@@ -211,10 +211,10 @@ class RichLiveDownloadDashboard:
     def __init__(self, console_inst: Console):
         self.console = console_inst
         self._lock = threading.RLock()
-        self._progress = None
-        self._queue = []
-        self._current_filename = None
-        self._current_title = None
+        self._progress: Any = None
+        self._queue: list[dict[str, Any]] = []
+        self._current_filename: str | None = None
+        self._current_title: str | None = None
         self._platform = ""
         self._mode = "VIDEO"
         self._quality = "best"
@@ -230,18 +230,18 @@ class RichLiveDownloadDashboard:
         self._size_str = "- / -"
         self._percent = 0.0
         self._stage = "download"
-        self._logs = []
+        self._logs: list[tuple[str, str]] = []
         self._log_offset = 0
         self._log_overlay_open = False
         self._overlay_offset = 0
         self._last_lines = 0
         self._last_size = (0, 0)
         self._last_render_time = 0.0
-        self._orig_print = None
-        self._orig_stderr = None
+        self._orig_print: Any = None
+        self._orig_stderr: Any = None
         self._alt_screen = False
         self._in_capture = False
-        self._output_dir = None
+        self._output_dir: str | None = None
         self._paused = False
         self._skip_current = False
         self._last_calc_speed = 0.0
@@ -687,7 +687,7 @@ class RichLiveDownloadDashboard:
                         self._alt_screen = False
                 if self._orig_stderr is None:
                     self._orig_stderr = sys.stderr
-                    sys.stderr = _StderrLogCapture(self, self._orig_stderr)  # type: ignore[assignment]
+                    sys.stderr = _StderrLogCapture(self, self._orig_stderr)
                 def _intercept_print(*args, **kwargs):
                     if self._in_capture or not self._running:
                         if self._orig_print is not None:
@@ -710,15 +710,15 @@ class RichLiveDownloadDashboard:
                         self.add_log(tag, clean_msg or clean)
                         self.refresh()
                     return
-                self.console.print = _intercept_print
+                self.console.print = _intercept_print  # type: ignore[method-assign]
             if sys.stdout.isatty() and sys.stdin.isatty() and self._bg_thread is None:
                 if os.name == "posix":
                     try:
                         import termios
                         import tty
                         fd = sys.stdin.fileno()
-                        self._posix_orig_termios = termios.tcgetattr(fd)
-                        tty.setcbreak(fd)
+                        self._posix_orig_termios = termios.tcgetattr(fd)  # type: ignore[attr-defined]
+                        tty.setcbreak(fd)  # type: ignore[attr-defined]
                     except Exception:
                         self._posix_orig_termios = None
                 self._bg_stop_event.clear()
@@ -749,7 +749,7 @@ class RichLiveDownloadDashboard:
                 sys.stderr = self._orig_stderr
                 self._orig_stderr = None
             if self._orig_print is not None:
-                self.console.print = self._orig_print
+                self.console.print = self._orig_print  # type: ignore[method-assign]
                 self._orig_print = None
             if self._alt_screen and sys.stdout.isatty():
                 try:
@@ -774,7 +774,7 @@ class RichLiveDownloadDashboard:
         if posix_orig is not None and os.name == "posix":
             try:
                 import termios
-                termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, posix_orig)
+                termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, posix_orig)  # type: ignore[attr-defined]
             except Exception:
                 pass
 
@@ -1202,6 +1202,7 @@ class RichLiveDownloadDashboard:
             padding=(0, 1)
         )
 
+        mid_grid: Any
         if not is_narrow:
             q_table = Table.grid(expand=True, padding=(0, 0))
             q_table.add_column(ratio=1)

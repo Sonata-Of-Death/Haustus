@@ -90,7 +90,7 @@ def fetch_x_bookmarks_urls(session: requests.Session) -> list[str]:
     ct0 = ""
     for c in session.cookies:
         if c.name == "ct0":
-            ct0 = c.value
+            ct0 = c.value or ""
             break
 
     headers = {
@@ -157,7 +157,7 @@ def fetch_x_reposts_urls(session: requests.Session, username: str = None) -> lis
     ct0 = ""
     for c in session.cookies:
         if c.name == "ct0":
-            ct0 = c.value
+            ct0 = c.value or ""
             break
 
     headers = {
@@ -220,7 +220,7 @@ def fetch_x_profile_tweet_urls(screen_name: str, cookie_file: str = None) -> lis
     ct0 = ""
     for c in session.cookies:
         if c.name == "ct0":
-            ct0 = c.value
+            ct0 = c.value or ""
             break
 
     headers = {
