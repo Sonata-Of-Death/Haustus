@@ -24,6 +24,7 @@ from core.archive import (
     tag_audio_metadata,
 )
 from core.cookies import get_effective_tiktok_cookie_file, load_cookie_jar, prepare_tiktok_cookies
+from core.naming import resolve_handler_outtmpl
 from core.ytdl_format import (
     apply_resilient_ytdl_defaults,
     get_ydl_format,
@@ -130,7 +131,13 @@ def process_tiktok_post(
                 return RESULT_FAILED
 
         console.print(f"[bold magenta]  [AUDIO] Extracting TikTok audio ({audio_format.upper()} @ {audio_quality}k)...[/bold magenta]")
-        video_outtmpl = os.path.join(output_dir, f"tiktok_{uploader}_{post_id or '%(id)s'}_{clean_title}.%(ext)s")
+        video_outtmpl = resolve_handler_outtmpl(
+            output_dir,
+            "tiktok",
+            ydl.params,
+            os.path.join(output_dir, f"tiktok_{uploader}_{post_id or '%(id)s'}_{clean_title}.%(ext)s"),
+            quality_hint=audio_quality if mode == "audio" else video_quality,
+        )
         sub_opts = dict(ydl.params)
         sub_opts.pop("cookiesfrombrowser", None)
         if ydl.cookiejar:
@@ -205,7 +212,13 @@ def process_tiktok_post(
     video_downloaded = False
     try:
         clean_title = sanitize_filename(title, max_len=140) if title else (post_id or "tiktok_video")
-        video_outtmpl = os.path.join(output_dir, f"tiktok_{uploader}_{post_id or '%(id)s'}_{clean_title}.%(ext)s")
+        video_outtmpl = resolve_handler_outtmpl(
+            output_dir,
+            "tiktok",
+            ydl.params,
+            os.path.join(output_dir, f"tiktok_{uploader}_{post_id or '%(id)s'}_{clean_title}.%(ext)s"),
+            quality_hint=audio_quality if mode == "audio" else video_quality,
+        )
         sub_opts = dict(ydl.params)
         sub_opts.pop("cookiesfrombrowser", None)
         if ydl.cookiejar:

@@ -25,6 +25,7 @@ from core.archive import (
     tag_audio_metadata,
 )
 from core.cookies import get_effective_instagram_cookie_file, load_cookie_jar, prepare_cookies
+from core.naming import resolve_handler_outtmpl
 from core.ytdl_format import (
     apply_resilient_ytdl_defaults,
     get_ydl_format,
@@ -184,7 +185,14 @@ def process_instagram_post(
                 console.print("[bold yellow]  [!] Instagram post is a photo-only carousel (no audio stream found).[/bold yellow]")
                 return RESULT_FAILED
             for idx, entry in enumerate(video_entries, 1):
-                audio_file = os.path.join(output_dir, f"instagram_{uploader}_{post_id}_audio_{idx:02d}.%(ext)s")
+                audio_file = resolve_handler_outtmpl(
+                    output_dir,
+                    "instagram",
+                    ydl.params,
+                    os.path.join(output_dir, f"instagram_{uploader}_{post_id}_audio_{idx:02d}.%(ext)s"),
+                    playlist_index=idx,
+                    quality_hint=audio_quality,
+                )
                 sub_opts = dict(ydl.params)
                 sub_opts.pop("cookiesfrombrowser", None)
                 if ydl.cookiejar:
@@ -305,12 +313,24 @@ def process_instagram_post(
         clean_title = sanitize_filename(title, max_len=140) if title else post_id
         if mode == "audio":
             console.print(f"[bold magenta]  [AUDIO] Extracting Instagram Reel audio ({audio_format.upper()} @ {audio_quality}k)...[/bold magenta]")
-            out_file = os.path.join(output_dir, f"instagram_{uploader}_{post_id}_{clean_title}.%(ext)s")
+            out_file = resolve_handler_outtmpl(
+                output_dir,
+                "instagram",
+                ydl.params,
+                os.path.join(output_dir, f"instagram_{uploader}_{post_id}_{clean_title}.%(ext)s"),
+                quality_hint=audio_quality,
+            )
             fmt_str, pps = get_ydl_format(mode="audio", audio_format=audio_format, audio_quality=audio_quality, embed_metadata=embed_meta)
         else:
             q_label = f"({video_quality}p with merged audio)" if video_quality and video_quality != "best" else "(with merged audio)"
             console.print(f"[bold green]  [VIDEO] Downloading Instagram Reel {q_label}: {title}[/bold green]")
-            out_file = os.path.join(output_dir, f"{uploader}_{post_id}_{clean_title}.%(ext)s")
+            out_file = resolve_handler_outtmpl(
+                output_dir,
+                "instagram",
+                ydl.params,
+                os.path.join(output_dir, f"{uploader}_{post_id}_{clean_title}.%(ext)s"),
+                quality_hint=video_quality,
+            )
             fmt_str, pps = get_ydl_format(mode="video", video_quality=video_quality, embed_metadata=embed_meta)
 
         sub_opts = dict(ydl.params)

@@ -19,6 +19,7 @@ from core.archive import (
     sanitize_filename,
     tag_audio_metadata,
 )
+from core.naming import DEFAULT_FILENAME_TEMPLATE, render_direct_filename, validate_template
 from core.ytdl_format import apply_resilient_ytdl_defaults
 from ui.theme import FFMPEG_EXE, console
 
@@ -174,6 +175,24 @@ def _download_single_spotify_audio(
     base_name = f"{safe_artist} - {safe_title}" if safe_artist else safe_title
     if not base_name:
         base_name = f"spotify_track_{item_id}" if item_id else "spotify_track"
+
+    raw_tpl = ydl.params.get("_filename_template") if isinstance(getattr(ydl, "params", None), dict) else None
+    if isinstance(raw_tpl, str) and raw_tpl.strip() and raw_tpl.strip() != DEFAULT_FILENAME_TEMPLATE:
+        if validate_template(raw_tpl.strip())[0]:
+            rendered = render_direct_filename(
+                raw_tpl.strip(),
+                {
+                    "title": title,
+                    "creator": artist,
+                    "date": date,
+                    "platform": "Spotify",
+                    "id": item_id,
+                    "quality": f"{audio_quality}k",
+                },
+                ext="",
+            )
+            if rendered and rendered != "unnamed":
+                base_name = rendered
 
     final_audio_path = os.path.join(output_dir, f"{base_name}.{audio_format}")
 

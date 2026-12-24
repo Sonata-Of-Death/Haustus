@@ -22,6 +22,7 @@ from core.cookies import (
     get_effective_soundcloud_cookie_file,
     verify_soundcloud_session,
 )
+from core.naming import resolve_handler_outtmpl
 from core.ytdl_format import (
     apply_resilient_ytdl_defaults,
     get_ydl_format,
@@ -66,7 +67,13 @@ def process_soundcloud_item(
     sub_opts["postprocessors"] = pps
     if embed_meta:
         sub_opts["writethumbnail"] = True
-    sub_opts["outtmpl"] = os.path.join(output_dir, "%(artist,uploader)s - %(title)s [%(id)s].%(ext)s")
+    sub_opts["outtmpl"] = resolve_handler_outtmpl(
+        output_dir,
+        "soundcloud",
+        ydl.params,
+        os.path.join(output_dir, "%(artist,uploader)s - %(title)s [%(id)s].%(ext)s"),
+        quality_hint=audio_quality,
+    )
 
     try:
         info = ydl.extract_info(url, download=False)

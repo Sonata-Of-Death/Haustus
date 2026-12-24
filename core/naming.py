@@ -144,3 +144,32 @@ def compile_ydl_outtmpl(
         plat_dir = resolve_organized_dir(abs_output_dir, plat_key, mode="by_platform")
         return os.path.join(plat_dir, "%(uploader,channel,creator|Unknown).60B", filename_pattern)
     return os.path.join(abs_output_dir, filename_pattern)
+
+
+def resolve_handler_outtmpl(
+    target_dir: str,
+    platform: str,
+    ydl_params: dict | None,
+    default_outtmpl: str,
+    playlist_index: int | None = None,
+    quality_hint: str | None = None,
+) -> str:
+    """Return a compiled custom template outtmpl when non-default, else default_outtmpl."""
+    tpl = ""
+    if isinstance(ydl_params, dict):
+        raw = ydl_params.get("_filename_template")
+        if isinstance(raw, str):
+            tpl = raw.strip()
+    if not tpl or tpl == DEFAULT_FILENAME_TEMPLATE:
+        return default_outtmpl
+    ok, _ = validate_template(tpl)
+    if not ok:
+        return default_outtmpl
+    return compile_ydl_outtmpl(
+        template=tpl,
+        abs_output_dir=target_dir,
+        platform=platform,
+        organize_mode="flat",
+        quality_hint=quality_hint,
+        playlist_index=playlist_index,
+    )

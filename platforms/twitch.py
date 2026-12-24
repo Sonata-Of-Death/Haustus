@@ -17,6 +17,7 @@ from core.archive import (
     is_archived,
 )
 from core.cookies import get_effective_twitch_cookie_file
+from core.naming import resolve_handler_outtmpl
 from core.ytdl_format import (
     apply_resilient_ytdl_defaults,
     get_ydl_format,
@@ -67,7 +68,13 @@ def process_twitch_item(
         sub_opts["postprocessors"] = pps
         if embed_meta:
             sub_opts["writethumbnail"] = True
-        sub_opts["outtmpl"] = os.path.join(output_dir, f"twitch_%(creator,uploader,channel)s_{item_id or '%(id)s'}_%(title)s.%(ext)s")
+        sub_opts["outtmpl"] = resolve_handler_outtmpl(
+            output_dir,
+            "twitch",
+            ydl.params,
+            os.path.join(output_dir, f"twitch_%(creator,uploader,channel)s_{item_id or '%(id)s'}_%(title)s.%(ext)s"),
+            quality_hint=audio_quality if mode == "audio" else video_quality,
+        )
         console.print(f"[bold magenta]  [AUDIO] Downloading Twitch audio ({audio_format.upper()} @ {audio_quality}k)...[/bold magenta]")
     else:
         fmt_str, pps = get_ydl_format(mode="video", video_quality=video_quality, embed_metadata=embed_meta)
@@ -76,7 +83,13 @@ def process_twitch_item(
             sub_opts["postprocessors"] = pps
         if embed_meta:
             sub_opts["writethumbnail"] = True
-        sub_opts["outtmpl"] = os.path.join(output_dir, f"twitch_%(creator,uploader,channel)s_{item_id or '%(id)s'}_%(title)s.%(ext)s")
+        sub_opts["outtmpl"] = resolve_handler_outtmpl(
+            output_dir,
+            "twitch",
+            ydl.params,
+            os.path.join(output_dir, f"twitch_%(creator,uploader,channel)s_{item_id or '%(id)s'}_%(title)s.%(ext)s"),
+            quality_hint=audio_quality if mode == "audio" else video_quality,
+        )
         q_label = f"({video_quality}p)" if video_quality and video_quality != "best" else "(best available)"
         console.print(f"[bold green]  [VIDEO] Downloading Twitch video {q_label}...[/bold green]")
 

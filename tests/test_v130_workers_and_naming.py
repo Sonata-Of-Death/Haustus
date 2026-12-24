@@ -52,6 +52,25 @@ class TestFilenameTemplatesAndArchiveMap(unittest.TestCase):
             by_plat = core_naming.compile_ydl_outtmpl("[Creator] - [Title] [[ID]]", tmp, "youtube", "by_platform")
             self.assertIn("YouTube", by_plat)
 
+    def test_resolve_handler_outtmpl_overrides_only_when_custom(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            default_tmpl = os.path.join(tmp, "youtube_creator_id_title.%(ext)s")
+            # Default template leaves handler default intact.
+            self.assertEqual(
+                core_naming.resolve_handler_outtmpl(tmp, "youtube", {"_filename_template": core_naming.DEFAULT_FILENAME_TEMPLATE}, default_tmpl),
+                default_tmpl,
+            )
+            # Custom template overrides handler outtmpl consistently across platforms.
+            custom = core_naming.resolve_handler_outtmpl(
+                tmp,
+                "youtube",
+                {"_filename_template": "[Date] - [Creator] - [Title]"},
+                default_tmpl,
+            )
+            self.assertNotEqual(custom, default_tmpl)
+            self.assertIn("%(upload_date>%Y-%m-%d|)s", custom)
+            self.assertIn("%(uploader,channel,creator|Unknown).60B", custom)
+
     def test_history_map_matches_files_when_template_omits_id(self):
         with tempfile.TemporaryDirectory() as tmp:
             media_file = os.path.join(tmp, "2026-12-24 - Creator - Clean Title.mp4")

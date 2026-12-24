@@ -20,6 +20,7 @@ from core.archive import (
 )
 from core.constants import assign_menu_hotkey
 from core.instances import config_mgr
+from core.naming import resolve_handler_outtmpl
 from core.ytdl_format import (
     apply_resilient_ytdl_defaults,
     get_ydl_format,
@@ -243,7 +244,15 @@ def process_youtube_url(
                 if ydl.cookiejar:
                     sub_opts["cookiejar"] = ydl.cookiejar
 
-                sub_opts["outtmpl"] = os.path.join(playlist_dir, f"{p_idx:03d}_{uploader}_{entry_id}_{entry_title}.%(ext)s")
+                default_pl_tmpl = os.path.join(playlist_dir, f"{p_idx:03d}_{uploader}_{entry_id}_{entry_title}.%(ext)s")
+                sub_opts["outtmpl"] = resolve_handler_outtmpl(
+                    playlist_dir,
+                    "youtube",
+                    ydl.params,
+                    default_pl_tmpl,
+                    playlist_index=p_idx,
+                    quality_hint=audio_quality if mode == "audio" else video_quality,
+                )
                 fmt_str, pps = get_ydl_format(
                     mode=mode,
                     video_quality=video_quality,
@@ -329,7 +338,14 @@ def process_youtube_url(
 
             embed_meta = ydl.params.get("_embed_metadata", True)
             clean_title = sanitize_filename(info.get("title") or "youtube_video", max_len=140)
-            sub_opts["outtmpl"] = os.path.join(target_dir, f"youtube_{uploader}_{video_id}_{clean_title}.%(ext)s")
+            default_yt_tmpl = os.path.join(target_dir, f"youtube_{uploader}_{video_id}_{clean_title}.%(ext)s")
+            sub_opts["outtmpl"] = resolve_handler_outtmpl(
+                target_dir,
+                "youtube",
+                ydl.params,
+                default_yt_tmpl,
+                quality_hint=audio_quality if mode == "audio" else video_quality,
+            )
             fmt_str, pps = get_ydl_format(
                 mode=mode,
                 video_quality=video_quality,

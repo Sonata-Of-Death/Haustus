@@ -19,6 +19,7 @@ from core.archive import (
     is_archived,
 )
 from core.cookies import get_effective_x_cookie_file, load_cookie_jar, prepare_x_cookies
+from core.naming import resolve_handler_outtmpl
 from core.ytdl_format import (
     apply_resilient_ytdl_defaults,
     get_ydl_format,
@@ -285,7 +286,13 @@ def process_x_post(
         sub_opts["postprocessors"] = pps
         if embed_meta:
             sub_opts["writethumbnail"] = True
-        sub_opts["outtmpl"] = os.path.join(output_dir, f"x_%(uploader)s_{post_id or '%(id)s'}_%(title)s.%(ext)s")
+        sub_opts["outtmpl"] = resolve_handler_outtmpl(
+            output_dir,
+            "x",
+            ydl.params,
+            os.path.join(output_dir, f"x_%(uploader)s_{post_id or '%(id)s'}_%(title)s.%(ext)s"),
+            quality_hint=audio_quality if mode == "audio" else video_quality,
+        )
         console.print(f"[bold magenta]  [AUDIO] Downloading X audio ({audio_format.upper()} @ {audio_quality}k)...[/bold magenta]")
     else:
         fmt_str, pps = get_ydl_format(mode="video", video_quality=video_quality, embed_metadata=embed_meta)
@@ -294,7 +301,13 @@ def process_x_post(
             sub_opts["postprocessors"] = pps
         if embed_meta:
             sub_opts["writethumbnail"] = True
-        sub_opts["outtmpl"] = os.path.join(output_dir, f"x_%(uploader)s_{post_id or '%(id)s'}_%(title)s.%(ext)s")
+        sub_opts["outtmpl"] = resolve_handler_outtmpl(
+            output_dir,
+            "x",
+            ydl.params,
+            os.path.join(output_dir, f"x_%(uploader)s_{post_id or '%(id)s'}_%(title)s.%(ext)s"),
+            quality_hint=audio_quality if mode == "audio" else video_quality,
+        )
         q_label = f"({video_quality}p)" if video_quality and video_quality != "best" else "(best available)"
         console.print(f"[bold green]  [VIDEO] Downloading X video {q_label}...[/bold green]")
 
