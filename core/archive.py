@@ -31,7 +31,68 @@ DEFAULT_TIKTOK_REPOSTS_DIR = "my_tiktok_reposts"
 DEFAULT_X_SAVED_DIR = "my_x_bookmarks"
 DEFAULT_X_REPOSTS_DIR = "my_x_reposts"
 HISTORY_FILE = ".download_history.txt"
+HISTORY_MAP_FILE = ".download_history_map.json"
 FAILED_REASONS_FILE = ".failed_reasons.json"
+
+
+def _history_map_path(output_dir: str) -> str:
+    return os.path.join(os.path.abspath(output_dir), HISTORY_MAP_FILE)
+
+
+def load_history_map(output_dir: str) -> dict[str, str]:
+    """Load platform_id -> relative file path sidecar map."""
+    path = _history_map_path(output_dir)
+    if not os.path.isfile(path):
+        return {}
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            return {str(k): str(v) for k, v in data.items()}
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def record_archived_file(output_dir: str, platform: str, item_id: str, file_path: str) -> None:
+    """Atomically record the downloaded file's relative path for ID-less filename templates."""
+    if not output_dir or not item_id or not file_path:
+        return
+    abs_dir = os.path.abspath(output_dir)
+    abs_file = os.path.abspath(file_path)
+    try:
+        rel_path = os.path.relpath(abs_file, abs_dir)
+    except ValueError:
+        rel_path = abs_file
+    key = f"{(platform or 'media').strip().lower()} {item_id.strip()}"
+    mapping = load_history_map(abs_dir)
+    mapping[key] = rel_path
+    os.makedirs(abs_dir, exist_ok=True)
+    target = _history_map_path(abs_dir)
+    fd, tmp_path = tempfile.mkstemp(dir=abs_dir, prefix=".hmap_")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(mapping, f, indent=2, ensure_ascii=False)
+        os.replace(tmp_path, target)
+    except OSError:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
+def get_archived_file_path(output_dir: str, platform: str, item_id: str) -> str | None:
+    """Look up recorded file path for (platform, item_id) in .download_history_map.json."""
+    if not output_dir or not item_id:
+        return None
+    mapping = load_history_map(output_dir)
+    key = f"{(platform or 'media').strip().lower()} {item_id.strip()}"
+    rel = mapping.get(key)
+    if not rel:
+        return None
+    abs_path = rel if os.path.isabs(rel) else os.path.join(os.path.abspath(output_dir), rel)
+    return abs_path if os.path.isfile(abs_path) and os.path.getsize(abs_path) > 0 else None
 
 
 def load_failed_reasons(output_dir: str) -> dict[str, dict[str, str]]:
@@ -489,6 +550,9 @@ def is_archived(
         return False
 
     if output_dir and os.path.isdir(output_dir):
+        mapped = get_archived_file_path(output_dir, platform, item_id)
+        if mapped:
+            return True
         exists_on_disk = check_disk_presence(output_dir, item_id, mode=mode, title=title, dir_index=dir_index)
         if exists_on_disk:
             return True
@@ -860,11 +924,11 @@ def list_recent_history(output_dir: str, limit: int = 50) -> list[dict]:
             continue
         seen.add((platform, item_id))
 
-        on_disk = False
+        on_disk = bool(get_archived_file_path(abs_out, platform, item_id))
         root_idx = _get_index(abs_out)
-        if root_idx is not None and check_disk_presence(abs_out, item_id=item_id, dir_index=root_idx):
+        if not on_disk and root_idx is not None and check_disk_presence(abs_out, item_id=item_id, dir_index=root_idx):
             on_disk = True
-        else:
+        elif not on_disk:
             plat_dir = resolve_organized_dir(abs_out, platform, mode="by_platform")
             plat_idx = _get_index(plat_dir)
             if plat_idx is not None and check_disk_presence(plat_dir, item_id=item_id, dir_index=plat_idx):
