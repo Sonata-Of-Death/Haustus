@@ -34,8 +34,11 @@ def _read_windows_clipboard() -> str:
     from ctypes import wintypes
 
     CF_UNICODETEXT = 13
-    user32 = ctypes.windll.user32
-    kernel32 = ctypes.windll.kernel32
+    windll: Any = getattr(ctypes, "windll", None)
+    if windll is None:
+        return ""
+    user32 = windll.user32
+    kernel32 = windll.kernel32
 
     user32.OpenClipboard.argtypes = [wintypes.HWND]
     user32.OpenClipboard.restype = wintypes.BOOL

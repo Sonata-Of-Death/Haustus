@@ -263,7 +263,7 @@ def print_banner():
 
 def init_windows_terminal():
     """Enable ANSI virtual terminal processing on Windows if supported and set title."""
-    if os.name == "nt":
+    if sys.platform == "win32":
         os.system("")
         try:
             import ctypes
@@ -335,7 +335,7 @@ def normalize_hotkey_char(ch: str) -> str:
 
 def get_key() -> str:
     """Read single keypress cross-platform."""
-    if os.name == "nt":
+    if sys.platform == "win32":
         import msvcrt
         ch = msvcrt.getwch()
         if ch in ("\x00", "\xe0"):
@@ -370,9 +370,9 @@ def get_key() -> str:
         import termios
         import tty
         fd = sys.stdin.fileno()
-        old_settings = termios.tcgetattr(fd)  # type: ignore[attr-defined]
+        old_settings = termios.tcgetattr(fd)
         try:
-            tty.setraw(fd)  # type: ignore[attr-defined]
+            tty.setraw(fd)
             ch = sys.stdin.read(1)
             if ch == "\x1b":
                 ch2 = sys.stdin.read(2)
@@ -393,7 +393,7 @@ def get_key() -> str:
                 raise KeyboardInterrupt
             return normalize_hotkey_char(ch)
         finally:
-            termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)  # type: ignore[attr-defined]
+            termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
 
 def make_progress_bar(percent: float, width: int = 24) -> Text:
     p = max(0.0, min(100.0, float(percent)))

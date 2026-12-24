@@ -1,5 +1,4 @@
 """TUI menu and dialog components."""
-import os
 import re
 import sys
 from dataclasses import dataclass
@@ -751,8 +750,8 @@ def ask_input(prompt_text: str, default: str = "") -> str | None:
         console.print(f"{prompt_text}: ", end="")
     sys.stdout.flush()
 
-    buf = []
-    if os.name == "nt":
+    buf: list[str] = []
+    if sys.platform == "win32":
         import msvcrt
         while True:
             ch = msvcrt.getwch()
@@ -787,9 +786,9 @@ def ask_input(prompt_text: str, default: str = "") -> str | None:
         import termios
         import tty
         fd = sys.stdin.fileno()
-        old_settings = termios.tcgetattr(fd)  # type: ignore[attr-defined]
+        old_settings = termios.tcgetattr(fd)
         try:
-            tty.setraw(fd)  # type: ignore[attr-defined]
+            tty.setraw(fd)
             while True:
                 ch = sys.stdin.read(1)
                 if ch == "\x1b":
@@ -815,7 +814,7 @@ def ask_input(prompt_text: str, default: str = "") -> str | None:
                     sys.stdout.write(ch)
                     sys.stdout.flush()
         finally:
-            termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)  # type: ignore[attr-defined]
+            termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
 
 
 register_ui_handlers(

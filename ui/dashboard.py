@@ -170,7 +170,7 @@ def _read_posix_char_nonblocking() -> str | None:
 
 def check_cancel_requested() -> bool:
     """Check if Esc key was pressed. If so, prompt confirmation before aborting."""
-    if os.name == "nt" and sys.stdin.isatty():
+    if sys.platform == "win32" and sys.stdin.isatty():
         import msvcrt
         if msvcrt.kbhit():
             ch = msvcrt.getwch()
@@ -183,7 +183,7 @@ def check_cancel_requested() -> bool:
                     return True
                 else:
                     console.print("[bold green][RESUMING] Download continuing...[/bold green]\n")
-    elif os.name == "posix" and sys.stdin.isatty():
+    elif sys.platform != "win32" and sys.stdin.isatty():
         ch_p = _read_posix_char_nonblocking()
         if ch_p == "\x1b":
             console.print("[bold yellow][!] [ESC] Detected: Process pause / abort requested.[/bold yellow]")
@@ -686,12 +686,13 @@ class RichLiveDownloadDashboard:
         so Down Arrow (0xe0 + 'P') can never split into standalone [P] Pause.
         """
         import msvcrt
+        msvcrt_mod: Any = msvcrt
         self._pending_scroll_delta = 0
-        while msvcrt.kbhit():
-            ch = msvcrt.getwch()
+        while msvcrt_mod.kbhit():
+            ch = msvcrt_mod.getwch()
             if ch in ("\x00", "\xe0"):
                 # Unconditional read prevents prefix/payload split into 'P' (Pause) or 'S' (Skip).
-                scancode = msvcrt.getwch()
+                scancode = msvcrt_mod.getwch()
                 delta = self._scroll_delta_for_scancode(scancode)
                 if delta is not None:
                     if delta == 0:
@@ -700,7 +701,7 @@ class RichLiveDownloadDashboard:
                         self._pending_scroll_delta += delta
                 continue
             if ch == "\x1b":
-                vt_seq = self._read_win_vt_sequence(msvcrt)
+                vt_seq = self._read_win_vt_sequence(msvcrt_mod)
                 self._dispatch_key_token(vt_seq, raise_on_skip=raise_on_skip)
                 continue
             self._dispatch_key_token(ch, raise_on_skip=raise_on_skip)
@@ -913,13 +914,13 @@ class RichLiveDownloadDashboard:
                     return
                 self.console.print = _intercept_print  # type: ignore[method-assign]
             if sys.stdout.isatty() and sys.stdin.isatty() and self._bg_thread is None:
-                if os.name == "posix":
+                if sys.platform != "win32":
                     try:
                         import termios
                         import tty
                         fd = sys.stdin.fileno()
-                        self._posix_orig_termios = termios.tcgetattr(fd)  # type: ignore[attr-defined]
-                        tty.setcbreak(fd)  # type: ignore[attr-defined]
+                        self._posix_orig_termios = termios.tcgetattr(fd)
+                        tty.setcbreak(fd)
                     except Exception:
                         self._posix_orig_termios = None
                 self._bg_stop_event.clear()
@@ -972,10 +973,10 @@ class RichLiveDownloadDashboard:
 
         if bg_thread is not None and bg_thread.is_alive():
             bg_thread.join(timeout=0.5)
-        if posix_orig is not None and os.name == "posix":
+        if posix_orig is not None and sys.platform != "win32":
             try:
                 import termios
-                termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, posix_orig)  # type: ignore[attr-defined]
+                termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, posix_orig)
             except Exception:
                 pass
 

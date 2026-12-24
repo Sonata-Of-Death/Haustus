@@ -23,7 +23,7 @@ def _open_folder(folder_path: str) -> None:
     abs_path = os.path.abspath(folder_path)
     os.makedirs(abs_path, exist_ok=True)
     try:
-        if os.name == "nt":
+        if sys.platform == "win32":
             os.startfile(abs_path)
         elif sys.platform == "darwin":
             subprocess.Popen(["open", abs_path])

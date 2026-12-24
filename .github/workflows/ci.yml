@@ -45,7 +45,8 @@ jobs:
       - name: Static Type Check (mypy)
         if: runner.os == 'Linux' && matrix.python-version == '3.12'
         run: |
-          python -m mypy core features platforms ui haustus.py
+          python -m mypy --platform linux core features platforms ui haustus.py
+          python -m mypy --platform win32 core features platforms ui haustus.py
 
       - name: Execute Unit Test Suite with Coverage
         run: |

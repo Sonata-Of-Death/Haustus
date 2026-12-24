@@ -26,7 +26,7 @@ def _poll_key_nonblocking() -> str | None:
     """Read a single keypress without blocking on Windows or POSIX."""
     if not sys.stdin.isatty():
         return None
-    if os.name == "nt":
+    if sys.platform == "win32":
         import msvcrt
 
         if not msvcrt.kbhit():
@@ -325,13 +325,13 @@ def run_clipboard_watcher() -> None:
     last_poll_t = 0.0
 
     posix_old = None
-    if os.name != "nt" and sys.stdin.isatty():
+    if sys.platform != "win32" and sys.stdin.isatty():
         import termios
         import tty
 
         fd = sys.stdin.fileno()
-        posix_old = termios.tcgetattr(fd)  # type: ignore[attr-defined]
-        tty.setcbreak(fd)  # type: ignore[attr-defined]
+        posix_old = termios.tcgetattr(fd)
+        tty.setcbreak(fd)
 
     try:
         with Live(
@@ -378,7 +378,7 @@ def run_clipboard_watcher() -> None:
     except KeyboardInterrupt:
         pass
     finally:
-        if posix_old is not None:
+        if posix_old is not None and sys.platform != "win32":
             import termios
 
-            termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, posix_old)  # type: ignore[attr-defined]
+            termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, posix_old)
