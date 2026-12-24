@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-24
+
+### Added
+- **Subscriptions & Sync All (`core/subscriptions.py`, `features/subscriptions.py`, `haustus.py`):** Save favorite channels, playlists, and creator profiles in atomic `subscriptions.json` storage and download only newly added unarchived items in one click via Main Menu `[D]` or `--sync`, `--sync-add`, `--sync-name`, `--sync-list`, and `--sync-remove`.
+- **Parallel Multi-Video Downloads & Multi-Slot Dashboard (`features/download_pipeline/`, `ui/dashboard.py`, `ui/quality.py`):** Added `--workers N` (`1`-`8`, default `1`, configurable in Settings and Pre-Flight `[W]`) with isolated `yt-dlp` and `requests.Session` instances per worker, shared domain token-bucket rate limiters, and a multi-slot `ACTIVE DOWNLOADS` panel displaying up to 4 concurrent video progress bars and aggregate speed. Routed `--parallel` to `--workers 4`.
+- **Custom Filename Templates (`core/naming.py`, `core/archive.py`, `platforms/`, `features/settings.py`):** Added user-defined naming templates (`[Title]`, `[Creator]`, `[Date]`, `[Platform]`, `[ID]`, `[Index]`, `[Quality]`), presets, validation, live preview, `--template` CLI flag, full wiring across all 11 specialized platform handlers, and `.download_history_map.json` sidecar tracking so disk verification stays accurate even when templates omit `[ID]`.
+- **Non-Blocking Live Full-Log Viewer (`ui/dashboard.py`):** Added `[L]` overlay during active downloads displaying full word-wrapped, untruncated logs while downloads continue uninterrupted.
+- **Structured Failure Diagnostics (`core/resilience.py`, `core/archive.py`, `ui/theme.py`, `features/history_browser.py`):** Added `DownloadResult`, `classify_error()`, and `.failed_reasons.json` persistence to record and display exact failure reason codes with automatic backoff retries on transient errors.
+- **Advanced CI & Python 3.15 Support (`pyproject.toml`, `.github/workflows/ci.yml`):** Enabled `mypy`, branch `coverage`, and `twine check` in GitHub Actions, resolved type annotations across all 67 source files, and added Python 3.15 to classifiers and CI matrix.
+
+### Changed & Improved
+- **Modular Architecture (`core/cookie_store/`, `features/download_pipeline/`):** Decomposed `core/cookies.py` and `features/downloader.py` into focused, maintainable packages behind thin compatibility facades.
+- **Public-First Cookie Strategy (`core/config.py`, `features/`, `platforms/youtube.py`, `platforms/instagram.py`):** Defaulted non-auth workflows to anonymous-first downloads with silent automatic fallback to platform cookies only on failure, reserving eager cookies for auth-required collections.
+- **Fetching & Pre-Download Speedups (`ui/quality.py`, `platforms/youtube.py`, `platforms/tiktok.py`, `features/download_pipeline/`):** Reused prefetched single-video metadata, enabled `extract_flat="in_playlist"` for playlists and profiles, scoped `remote_components` to YouTube URLs, made the YouTube playlist picker non-blocking with a 10-minute cache and `[LOAD]` button, reduced `tikwm.com` timeout to 6s with a 60s circuit breaker, and reused `DirectoryIndex` across batches.
+- **Top-Banner Update Notification (`ui/theme.py`, `ui/components.py`, `haustus.py`):** Moved the `[UPDATE]` notice out of the side `DETAILS` panel into the top banner box with prominent styling and dynamic refresh.
+
+### Fixed
+- **Windows Log Scrolling & Accidental Pause (`ui/dashboard.py`):** Fixed split Windows extended scancode reads (`\xe0` + `P`) and isolated live keyboard polling to the background thread so scrolling with Down Arrow never triggers `[P] Pause`.
+- **Duplicated Progress Panels (`ui/dashboard.py`):** Switched the live download dashboard to the terminal Alternate Screen Buffer with synchronized output, stderr log capture, and strict height budgeting to prevent repeated `BATCH` / `Total ETA` blocks.
+- **Unreachable Multi-Digit Menu Keys (`core/constants.py`, `features/profile.py`, `features/settings.py`, `ui/quality.py`, `platforms/youtube.py`, `core/cookies.py`):** Added `assign_menu_hotkey()` and replaced `10`+ menu keys with unique single-character shortcuts.
+
 ## [1.2.0] - 2026-12-07
 
 ### Added

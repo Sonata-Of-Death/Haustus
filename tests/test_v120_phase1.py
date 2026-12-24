@@ -51,8 +51,8 @@ class TestV120Phase1(unittest.TestCase):
         self.assertEqual(core_constants._format_worldline("1.2.0"), "1.2")
         self.assertEqual(core_constants._format_worldline("1.1.1"), "1.1.1")
         self.assertEqual(core_constants._format_worldline("v1.2.3"), "1.2.3")
-        with mock.patch("core.constants.importlib.metadata.version", return_value="1.2.0"):
-            self.assertEqual(core_constants._resolve_worldline(), "1.2")
+        with mock.patch("core.constants.importlib.metadata.version", return_value="1.3.0"):
+            self.assertEqual(core_constants._resolve_worldline(), "1.3")
 
     def test_new_config_preferences_roundtrip(self):
         with tempfile.TemporaryDirectory() as tmp_dir:

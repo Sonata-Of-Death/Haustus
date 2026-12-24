@@ -10,7 +10,7 @@
 <p align="center">
   <a href="https://github.com/Sonata-Of-Death/Haustus/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Sonata-Of-Death/Haustus/ci.yml?branch=main&label=CI&labelColor=1B1917&style=for-the-badge" height="28"></a>
   <img alt="license" src="https://img.shields.io/badge/license-MIT-E87A24?labelColor=1B1917&style=for-the-badge" height="28">
-  <img alt="version" src="https://img.shields.io/badge/version-1.2.0-C8A96E?labelColor=1B1917&style=for-the-badge" height="28">
+  <img alt="version" src="https://img.shields.io/badge/version-1.3.0-C8A96E?labelColor=1B1917&style=for-the-badge" height="28">
   <img alt="python" src="https://img.shields.io/badge/python-3.10+-C8A96E?labelColor=1B1917&style=for-the-badge" height="28">
 </p>
 
@@ -127,11 +127,11 @@ haustus
 ```
 - **Arrow Keys (`Up` / `Down`)** or **`W` / `S`**: Move selection.
 - **Single Enter**: Confirm selection.
-- **Number / Hotkey Keys (`0` - `9`, `A` - `C`)**: Quick jump to `[A]` Clipboard Watcher, `[B]` Local Media Tools, `[C]` History & Retry Failed, or numbered download/settings workflows.
+- **Number / Hotkey Keys (`0` - `9`, `A` - `D`)**: Quick jump to `[A]` Clipboard Watcher, `[B]` Local Media Tools, `[C]` History & Retry Failed, `[D]` Subscriptions & Sync All, or numbered download/settings workflows.
 - **`[H]` or `[?]`**: Open / close keyboard shortcuts help overlay.
 - **`[Esc]`**: Return to previous menu or abort prompt.
 
-> **New in 1.2.0:** Configure **Smart Auto-Organize** (`flat`, `by_platform`, `by_platform_and_creator`), **SponsorBlock** (`disabled`, `sponsors_only`, `all_non_music`), **Preferred Audio/Subtitle Languages**, and **Clipboard Watcher** directly inside **Settings (`9`)**. Use **Local Media Tools (`B`)** for offline audio extraction, format conversion, HEVC/AV1 compression, trimming, EBU R128 mastering, and metadata/cover-art editing.
+> **New in 1.3.0:** Save favorite channels/playlists in **Subscriptions & Sync All (`D`)** to download only new items in one click, run concurrent downloads with **`--workers N`** (default `1`) and a multi-slot live dashboard, customize output naming via **Filename Templates** (e.g. `[Date] - [Creator] - [Title]`), inspect full live logs with **`[L]`**, and enjoy **public-first cookie fallback** with faster flat fetching and explicit failure reason codes.
 
 ### 2. Common CLI Commands
 
@@ -185,7 +185,7 @@ haustus --reddit-subreddit "EarthPorn" --reddit-sort top --reddit-timeframe week
 haustus --spotify-playlist "https://open.spotify.com/playlist/..." --audio-quality 320
 ```
 
-#### Workstation Tools, Diagnostics & Dry-Run (1.2.0)
+#### Workstation Tools, Diagnostics & Dry-Run (1.2.0 - 1.3.0)
 ```bash
 # Run system diagnostics (Python, yt-dlp, FFmpeg, aria2c, Mutagen, writable paths)
 haustus --doctor
@@ -201,6 +201,15 @@ haustus --retry-failed
 
 # Download with SponsorBlock segment removal
 haustus "https://www.youtube.com/watch?v=..." --sponsorblock all_non_music
+
+# Parallel multi-video download (1-8 workers; default 1) with custom filename template
+haustus -f links.txt --workers 3 --template "[Date] - [Creator] - [Title]"
+
+# Manage and sync saved channel/playlist subscriptions (downloads only new items)
+haustus --sync-add "https://www.youtube.com/@channel" --sync-name "Favorite Channel"
+haustus --sync-list
+haustus --sync
+haustus --sync-remove "Favorite Channel"
 ```
 
 ---
@@ -272,7 +281,14 @@ haustus "https://www.youtube.com/watch?v=..." --sponsorblock all_non_music
 | | `--aria2` | Enable 16-connection segmented multi-stream download via aria2c | `False` |
 | | `--normalize` | Enable two-pass EBU R128 (-16 LUFS) loudness normalization | `False` |
 | | `--transcode` | Enable GPU-accelerated video transcoding (NVENC/VAAPI/AV1) | `False` |
-| | `--parallel` | Enable high-throughput multi-threaded parallel batch execution | `False` |
+| | `--parallel` | Enable parallel downloads (equivalent to `--workers 4`) | `False` |
+| | `--workers` | Concurrent video download workers (`1` - `8`; default from Settings) | `1` |
+| | `--template` | Custom filename template (e.g. `[Date] - [Creator] - [Title]`) | `[Title] [[ID]]` |
+| | `--sync` | Sync all enabled subscriptions (download only new items) | `False` |
+| | `--sync-add` | Add a channel, playlist, or profile URL to subscriptions | None |
+| | `--sync-name` | Optional display name for `--sync-add` | None |
+| | `--sync-list` | List saved subscriptions and exit | `False` |
+| | `--sync-remove` | Remove a subscription by ID, name, or URL | None |
 | | `--delay` | Polite delay in seconds between download requests | `2.0` |
 | | `--proxy` | HTTP/HTTPS/SOCKS5 proxy URI (e.g. `http://127.0.0.1:7890`) | None |
 
