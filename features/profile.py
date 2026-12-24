@@ -350,10 +350,10 @@ def run_profile_menu():
             {"key": "7", "title": "SoundCloud", "desc": "Artist discography and tracks", "value": "soundcloud"},
             {"key": "8", "title": "Reddit", "desc": "Subreddit feed or user submissions", "value": "reddit"},
             {"key": "9", "title": "Facebook", "desc": "Public page videos or creator watch channel", "value": "facebook"},
-            {"key": "10", "title": "Pinterest", "desc": "User pins, collections, and public boards", "value": "pinterest"},
-            {"key": "11", "title": "Twitch", "desc": "Streamer channel videos, clips, and past broadcasts", "value": "twitch"},
-            {"key": "12", "title": "Threads", "desc": "Creator profile video and photo posts", "value": "threads"},
-            {"key": "13", "title": "Spotify", "desc": "Artist discography, albums, and tracks", "value": "spotify"},
+            {"key": "A", "title": "Pinterest", "desc": "User pins, collections, and public boards", "value": "pinterest"},
+            {"key": "B", "title": "Twitch", "desc": "Streamer channel videos, clips, and past broadcasts", "value": "twitch"},
+            {"key": "C", "title": "Threads", "desc": "Creator profile video and photo posts", "value": "threads"},
+            {"key": "D", "title": "Spotify", "desc": "Artist discography, albums, and tracks", "value": "spotify"},
         ]
         platform = interactive_select("SELECT TARGET PLATFORM", plat_opts, default_index=0, border_style="yellow")
         if not platform or platform in ("cancel", "back", "0"):
@@ -365,7 +365,13 @@ def run_profile_menu():
             platform = "instagram"
             ig_content_type = "highlights"
 
-    c_file = config_mgr.get_effective_cookie_file(platform) if platform != "auto" else None
+    policy = config_mgr.get_cookie_policy()
+    needs_auth = platform == "instagram" and ig_content_type in ("stories", "highlights")
+    c_file = (
+        config_mgr.get_effective_cookie_file(platform)
+        if (platform != "auto" and (needs_auth or policy == "always_use_cookies"))
+        else None
+    )
     pf = run_preflight_screen(
         target_label=user_input,
         platform=platform,
@@ -375,7 +381,7 @@ def run_profile_menu():
     if not pf:
         return
 
-    if platform == "instagram" and ig_content_type in ("stories", "highlights"):
+    if needs_auth:
         download_instagram_stories_or_highlights(
             user_input,
             output_dir=pf["output_dir"],

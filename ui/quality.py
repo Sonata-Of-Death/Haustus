@@ -17,6 +17,7 @@ from core.constants import (
     A7_SIGNAL,
     A7_TEXT,
     PLATFORMS_REGISTRY,
+    assign_menu_hotkey,
 )
 from core.instances import config_mgr
 from ui.components import MenuItem, ask_input, interactive_confirm, interactive_select, select_menu, show_help_overlay
@@ -353,6 +354,59 @@ def choose_bulk_quality() -> tuple[str, str, str, str]:
     console.print(f"[bold green][OK] Bulk video quality applied to all items:[/bold green] [bold cyan]{label}[/bold cyan]\n")
     return "video", chosen, "mp3", "192"
 
+_PREFETCHED_INFO_CACHE: dict[str, dict] = {}
+
+
+def pop_prefetched_info(url: str) -> dict | None:
+    """Retrieve and remove cached yt-dlp info dict extracted during quality preview."""
+    return _PREFETCHED_INFO_CACHE.pop(url, None)
+
+
+def _probe_single_media_info(url: str, platform_key: str | None, cookie_file: str | None) -> dict | None:
+    """Probe single media metadata using public-first anonymous attempt with silent cookie fallback."""
+    policy = config_mgr.get_cookie_policy()
+    is_yt = any(k in url.lower() for k in ("youtube.com", "youtu.be"))
+    base_opts: dict = {
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+    }
+    if is_yt:
+        base_opts["remote_components"] = ["ejs:github"]
+        base_opts["js_runtimes"] = {"node": {}}
+
+    def _run_probe(c_path: str | None) -> dict | None:
+        opts = dict(base_opts)
+        if c_path and os.path.isfile(c_path):
+            opts["cookiefile"] = c_path
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            return ydl.extract_info(url, download=False)
+
+    if cookie_file and policy == "always_use_cookies":
+        try:
+            return _run_probe(cookie_file)
+        except Exception:
+            try:
+                return _run_probe(None)
+            except Exception:
+                return None
+
+    try:
+        info = _run_probe(None)
+        if info:
+            return info
+    except Exception:
+        pass
+
+    fallback_c = cookie_file or (config_mgr.get_effective_cookie_file(platform_key) if platform_key else None)
+    if fallback_c and os.path.isfile(fallback_c):
+        try:
+            return _run_probe(fallback_c)
+        except Exception:
+            pass
+    return None
+
+
 def choose_single_video_quality(url: str, cookie_file: str = None) -> tuple[str, str, str, str]:
     low_url = url.lower()
     if "soundcloud.com" in low_url or "snd.sc" in low_url:
@@ -374,39 +428,33 @@ def choose_single_video_quality(url: str, cookie_file: str = None) -> tuple[str,
     formats_info = []
     extracted_info = None
 
+    platform_key = None
     for p in PLATFORMS_REGISTRY:
         if p["id"] in low_url:
             platform_name = p["name"]
+            platform_key = p["id"]
             break
 
     if any(k in low_url for k in ("youtube.com", "youtu.be")):
         platform_name = "YouTube"
+        platform_key = "youtube"
 
     try:
-        inspect_opts = {
-            "quiet": True,
-            "no_warnings": True,
-            "skip_download": True,
-            "remote_components": ["ejs:github"],
-            "js_runtimes": {"node": {}},
-        }
-        if cookie_file and os.path.isfile(cookie_file):
-            inspect_opts["cookiefile"] = cookie_file
-        with yt_dlp.YoutubeDL(inspect_opts) as ydl:
-            info = ydl.extract_info(url, download=False)
-            if info:
-                extracted_info = info
-                video_title = info.get("title")
-                uploader = info.get("uploader") or info.get("channel")
-                dur = info.get("duration")
-                if dur:
-                    duration_val = dur
-                    mins, secs = divmod(int(dur), 60)
-                    duration_str = f"{mins:02d}:{secs:02d}"
-                u_date = info.get("upload_date")
-                if u_date and len(u_date) == 8:
-                    upload_date_str = f"{u_date[:4]}-{u_date[4:6]}-{u_date[6:]}"
-                formats_info = info.get("formats") or []
+        info = _probe_single_media_info(url, platform_key, cookie_file)
+        if info:
+            extracted_info = info
+            _PREFETCHED_INFO_CACHE[url] = info
+            video_title = info.get("title")
+            uploader = info.get("uploader") or info.get("channel")
+            dur = info.get("duration")
+            if dur:
+                duration_val = dur
+                mins, secs = divmod(int(dur), 60)
+                duration_str = f"{mins:02d}:{secs:02d}"
+            u_date = info.get("upload_date")
+            if u_date and len(u_date) == 8:
+                upload_date_str = f"{u_date[:4]}-{u_date[4:6]}-{u_date[6:]}"
+            formats_info = info.get("formats") or []
     except Exception:
         pass
 
@@ -636,8 +684,8 @@ def resolve_output_dir(prompt_override: bool = False) -> str:
     if len(saved_dirs) > 1 and not config_mgr.data.get("default_output_dir"):
         opts = []
         for i, d in enumerate(saved_dirs, 1):
-            opts.append({"key": str(i), "title": os.path.basename(d) or d, "desc": d, "value": d})
-        opts.append({"key": str(len(opts) + 1), "title": "[CUSTOM] Enter New Folder Path", "desc": "Specify another directory", "value": "custom"})
+            opts.append({"key": assign_menu_hotkey(i), "title": os.path.basename(d) or d, "desc": d, "value": d})
+        opts.append({"key": assign_menu_hotkey(len(opts) + 1), "title": "[CUSTOM] Enter New Folder Path", "desc": "Specify another directory", "value": "custom"})
         sel = interactive_select("SELECT DOWNLOAD DESTINATION DIRECTORY", opts, default_index=0, border_style="cyan")
         if sel != "custom":
             return sel
@@ -672,12 +720,12 @@ def resolve_links_file() -> str | None:
         opts = []
         for i, f in enumerate(saved_files, 1):
             opts.append({
-                "key": str(i),
+                "key": assign_menu_hotkey(i),
                 "title": os.path.basename(f),
                 "desc": f,
                 "value": f
             })
-        opts.append({"key": str(len(opts) + 1), "title": "[NEW] Enter Another File Path", "desc": "Specify any .txt file", "value": "new"})
+        opts.append({"key": assign_menu_hotkey(len(opts) + 1), "title": "[NEW] Enter Another File Path", "desc": "Specify any .txt file", "value": "new"})
         opts.append({"key": "0", "title": "[CANCEL] Cancel", "desc": "Return to menu", "value": "cancel"})
         sel = interactive_select("SELECT LINKS FILE", opts, default_index=0, border_style="green")
         if sel in ("cancel", "0"):

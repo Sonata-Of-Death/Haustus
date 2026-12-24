@@ -22,6 +22,7 @@ from ui.components import (
 )
 from ui.quality import (
     choose_single_video_quality,
+    pop_prefetched_info,
     resolve_quality_settings,
     run_preflight_screen,
 )
@@ -61,7 +62,9 @@ def run_single_video_menu():
         plat = "instagram"
     else:
         plat = None
-    c_file = config_mgr.get_effective_cookie_file(plat) if plat else None
+
+    policy = config_mgr.get_cookie_policy()
+    c_file = config_mgr.get_effective_cookie_file(plat) if (plat and policy == "always_use_cookies") else None
 
     mode = config_mgr.get_default_mode()
     if mode:
@@ -78,11 +81,13 @@ def run_single_video_menu():
         default_mode=mode,
     )
     if not pf:
+        pop_prefetched_info(video_url)
         return
 
     # Preserve explicit quality choice.
     final_mode = pf["mode"] or mode
     final_q = pf["video_quality"] if pf["video_quality"] != (config_mgr.get_default_video_quality() or "best") else quality
+    prefetched = pop_prefetched_info(video_url)
 
     download_urls(
         [video_url],
@@ -96,5 +101,7 @@ def run_single_video_menu():
         is_bulk=False,
         clip_range=pf["clip_range"],
         subtitles=pf["subtitles"],
+        cookie_policy=policy,
+        prefetched_info={video_url: prefetched} if prefetched else None,
     )
     pause_prompt("Press [Enter] or [Esc] to return to main menu...")

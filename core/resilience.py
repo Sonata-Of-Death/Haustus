@@ -6,6 +6,7 @@ import random
 import tempfile
 import threading
 import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 
@@ -19,6 +20,142 @@ logger = get_logger(__name__)
 class CircuitBreakerTrippedException(Exception):
     """Raised when the circuit breaker is OPEN to protect against account bans."""
     pass
+
+
+@dataclass
+class DownloadResult:
+    """Structured outcome for a single download item."""
+
+    status: str
+    reason_code: str = ""
+    reason_detail: str = ""
+    retryable: bool = False
+    filepath: Optional[str] = None
+    used_cookies: bool = False
+
+
+_ERROR_RULES: tuple[tuple[str, tuple[str, ...], str, bool], ...] = (
+    (
+        "RATE_LIMITED_429",
+        ("http error 429", "429", "too many requests", "rate limit", "ratelimit"),
+        "Rate limited by platform (HTTP 429)",
+        True,
+    ),
+    (
+        "NETWORK_TIMEOUT",
+        (
+            "timed out",
+            "timeout",
+            "getaddrinfo",
+            "connection reset",
+            "connection aborted",
+            "connection refused",
+            "network is unreachable",
+            "ssl",
+            "eof occurred",
+            "transport",
+            "read timed out",
+            "temporarily unavailable",
+        ),
+        "Network timeout or connection dropped",
+        True,
+    ),
+    (
+        "SERVER_5XX",
+        ("http error 500", "http error 502", "http error 503", "http error 504", "bad gateway", "service unavailable"),
+        "Platform server error (HTTP 5xx)",
+        True,
+    ),
+    (
+        "AUTH_REQUIRED",
+        (
+            "login required",
+            "sign in to confirm",
+            "sign in",
+            "private video",
+            "private account",
+            "members-only",
+            "age-restricted",
+            "confirm your age",
+            "http error 401",
+            "unauthorized",
+            "authentication required",
+            "requested content is not available, rate-limit reached or login required",
+        ),
+        "Authentication or login required",
+        False,
+    ),
+    (
+        "COOKIE_EXPIRED",
+        ("cookies are no longer valid", "session expired", "invalid cookie", "csrf"),
+        "Saved session/cookies expired or rejected",
+        False,
+    ),
+    (
+        "GEO_BLOCKED",
+        ("not available in your country", "geo-restricted", "blocked in your country"),
+        "Content is geo-restricted in your region",
+        False,
+    ),
+    (
+        "UNAVAILABLE_DELETED",
+        (
+            "video unavailable",
+            "has been removed",
+            "deleted",
+            "account terminated",
+            "copyright",
+            "this post isn't available",
+            "post unavailable",
+            "no longer available",
+            "404",
+        ),
+        "Content unavailable, private, or deleted",
+        False,
+    ),
+    (
+        "CDN_403_TRANSIENT",
+        ("http error 403", "403 forbidden", "403"),
+        "Access denied or expired CDN URL (HTTP 403)",
+        True,
+    ),
+    (
+        "FORMAT_UNAVAILABLE",
+        ("requested format is not available", "no video formats found", "no suitable format"),
+        "Requested media format unavailable",
+        False,
+    ),
+    (
+        "FFMPEG_ERROR",
+        ("ffmpeg", "postprocessing", "ffprobe", "conversion failed"),
+        "FFmpeg processing or merge error",
+        False,
+    ),
+)
+
+
+def classify_error(message: str) -> tuple[str, str, bool]:
+    """Classify an error string into (reason_code, human_summary, is_retryable)."""
+    raw = str(message or "").strip()
+    low = raw.lower()
+    if not low:
+        return ("UNKNOWN", "Download failed without detailed error message", False)
+    for code, keywords, summary, retryable in _ERROR_RULES:
+        if any(kw in low for kw in keywords):
+            return (code, summary, retryable)
+    short = raw.splitlines()[0][:120]
+    return ("UNKNOWN", short, False)
+
+
+def is_auth_fallback_trigger(reason_code: str, message: str = "") -> bool:
+    """Return True if an anonymous failure should silently fall back to platform cookies."""
+    if reason_code in ("AUTH_REQUIRED", "COOKIE_EXPIRED", "CDN_403_TRANSIENT", "RATE_LIMITED_429", "UNAVAILABLE_DELETED"):
+        return True
+    low = str(message or "").lower()
+    return any(
+        tok in low
+        for tok in ("login", "sign in", "private", "401", "403", "429", "age", "not available", "empty media", "rate-limit")
+    )
 
 class AdaptiveNetworkManager:
     """Network manager with retry backoff."""

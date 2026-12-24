@@ -7,7 +7,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from core.archive import list_failed_urls, list_recent_history
+from core.archive import list_failed_urls, list_recent_history, load_failed_reasons
 from core.constants import A7_BRASS, A7_DANGER, A7_MUTED, A7_OK, A7_SIGNAL, A7_TEXT
 from core.instances import config_mgr
 from core.logging_utils import get_logger
@@ -100,13 +100,25 @@ def _render_history_overview(output_dir: str, recent: list[dict], failed: list[s
             hist_table.add_row(str(idx), entry["platform"].title(), entry["item_id"], st)
 
     fail_style = f"bold {A7_DANGER}" if failed else f"bold {A7_OK}"
+    fail_reasons = load_failed_reasons(output_dir) if failed else {}
+    summary_lines: list[tuple[str, str]] = [
+        ("Output Folder: ", f"dim {A7_MUTED}"),
+        (f"{os.path.abspath(output_dir)}\n", f"bold {A7_TEXT}"),
+        ("Failed URLs Queued (failed_urls.txt): ", f"dim {A7_MUTED}"),
+        (str(len(failed)), fail_style),
+    ]
+    if fail_reasons:
+        summary_lines.append(("\nRecent Failure Reasons:\n", f"dim {A7_MUTED}"))
+        for f_url in failed[:5]:
+            meta = fail_reasons.get(f_url) or {}
+            code = meta.get("code") or "UNKNOWN"
+            detail = meta.get("detail") or "Download failed"
+            short_u = f_url if len(f_url) <= 44 else f_url[:41] + "..."
+            summary_lines.append((f"  [{code}] ", f"bold {A7_DANGER}"))
+            summary_lines.append((f"{detail} ({short_u})\n", f"{A7_TEXT}"))
+
     summary_panel = Panel(
-        Text.assemble(
-            ("Output Folder: ", f"dim {A7_MUTED}"),
-            (f"{os.path.abspath(output_dir)}\n", f"bold {A7_TEXT}"),
-            ("Failed URLs Queued (failed_urls.txt): ", f"dim {A7_MUTED}"),
-            (str(len(failed)), fail_style),
-        ),
+        Text.assemble(*summary_lines),
         title="ARCHIVE & RETRY STATUS",
         title_align="left",
         box=BOX_STYLES["normal"],

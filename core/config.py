@@ -80,6 +80,9 @@ class ConfigManager:
             "clipboard_watcher_mode": "queue",   # "queue" [default] | "auto"
             "clipboard_watcher_scope": "platforms_11",  # "platforms_11" [default] | "all_urls"
             "clipboard_watcher_bell": False,
+            "cookie_policy": "public_first",     # "public_first" [default] | "always_use_cookies"
+            "default_workers": 1,                # 1..8 [default: 1]
+            "filename_template": "[Title] [[ID]]",
             "cookies": {
                 "instagram": {"profiles": [], "default": None},
                 "tiktok": {"profiles": [], "default": None},
@@ -696,6 +699,43 @@ class ConfigManager:
         clean_user = username if username.startswith("@") else f"@{username}"
         self.add_cookie_profile(plat, clean_user, content, set_as_default=set_as_default)
         return self._get_or_create_temp_cookie_file(plat, clean_user, content)
+
+    def get_cookie_policy(self) -> str:
+        val = str(self.data.get("cookie_policy") or "public_first").strip().lower()
+        return val if val in ("public_first", "always_use_cookies") else "public_first"
+
+    def set_cookie_policy(self, policy: str) -> None:
+        clean = str(policy or "public_first").strip().lower()
+        if clean not in ("public_first", "always_use_cookies"):
+            clean = "public_first"
+        self.data["cookie_policy"] = clean
+        self.save()
+
+    def get_default_workers(self) -> int:
+        try:
+            n = int(self.data.get("default_workers", 1))
+        except (TypeError, ValueError):
+            n = 1
+        return max(1, min(8, n))
+
+    def set_default_workers(self, workers: int) -> None:
+        try:
+            n = int(workers)
+        except (TypeError, ValueError):
+            n = 1
+        self.data["default_workers"] = max(1, min(8, n))
+        self.save()
+
+    def get_filename_template(self) -> str:
+        val = self.data.get("filename_template")
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+        return "[Title] [[ID]]"
+
+    def set_filename_template(self, template: str) -> None:
+        clean = str(template or "").strip()
+        self.data["filename_template"] = clean if clean else "[Title] [[ID]]"
+        self.save()
 
     def reset_to_defaults(self):
         """Reset all configuration settings to factory default."""

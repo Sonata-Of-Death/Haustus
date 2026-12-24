@@ -1,6 +1,8 @@
 """Download history archive and disk verification."""
+import json
 import os
 import re
+import tempfile
 import time
 
 import requests
@@ -29,6 +31,47 @@ DEFAULT_TIKTOK_REPOSTS_DIR = "my_tiktok_reposts"
 DEFAULT_X_SAVED_DIR = "my_x_bookmarks"
 DEFAULT_X_REPOSTS_DIR = "my_x_reposts"
 HISTORY_FILE = ".download_history.txt"
+FAILED_REASONS_FILE = ".failed_reasons.json"
+
+
+def load_failed_reasons(output_dir: str) -> dict[str, dict[str, str]]:
+    """Load persisted per-URL failure reasons from .failed_reasons.json."""
+    path = os.path.join(os.path.abspath(output_dir), FAILED_REASONS_FILE)
+    if not os.path.isfile(path):
+        return {}
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            return {str(k): v for k, v in data.items() if isinstance(v, dict)}
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def save_failed_reasons(output_dir: str, reasons: dict[str, dict[str, str]]) -> None:
+    """Atomically write or clean up .failed_reasons.json in output_dir."""
+    abs_dir = os.path.abspath(output_dir)
+    path = os.path.join(abs_dir, FAILED_REASONS_FILE)
+    if not reasons:
+        if os.path.isfile(path):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        return
+    os.makedirs(abs_dir, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(dir=abs_dir, prefix=".fail_rsn_")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(reasons, f, indent=2, ensure_ascii=False)
+        os.replace(tmp_path, path)
+    except OSError:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
 RESULT_DOWNLOADED = "DOWNLOADED"
 RESULT_SKIPPED = "SKIPPED"

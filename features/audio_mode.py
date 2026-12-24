@@ -2,19 +2,6 @@
 from core.cookies import (
     resolve_cookie_file,
 )
-from core.urls import (
-    is_facebook_url,
-    is_instagram_url,
-    is_pinterest_url,
-    is_reddit_url,
-    is_soundcloud_url,
-    is_spotify_url,
-    is_threads_url,
-    is_tiktok_url,
-    is_twitch_url,
-    is_x_url,
-    is_youtube_url,
-)
 from features.bulk_file import (
     download_from_file,
 )
@@ -80,10 +67,8 @@ def run_audio_mode_menu():
         if not out_dir:
             return
         _, _, af, aq = resolve_quality_settings(mode_override="audio")
-        plat = "x" if is_x_url(url) else ("youtube" if is_youtube_url(url) else ("tiktok" if is_tiktok_url(url) else ("soundcloud" if is_soundcloud_url(url) else ("reddit" if is_reddit_url(url) else ("facebook" if is_facebook_url(url) else ("pinterest" if is_pinterest_url(url) else ("twitch" if is_twitch_url(url) else ("threads" if is_threads_url(url) else ("spotify" if is_spotify_url(url) else ("instagram" if is_instagram_url(url) else None))))))))))
-        c_file = config_mgr.get_effective_cookie_file(plat) if plat else None
         embed_meta = resolve_embed_metadata()
-        download_urls([url], output_dir=out_dir, cookie_file=c_file, mode="audio", audio_format=af, audio_quality=aq, embed_metadata=embed_meta, is_bulk=False)
+        download_urls([url], output_dir=out_dir, mode="audio", audio_format=af, audio_quality=aq, embed_metadata=embed_meta, is_bulk=False, cookie_policy=config_mgr.get_cookie_policy())
     elif sub_c == "2":
         f_path = resolve_links_file()
         if not f_path:
@@ -95,11 +80,13 @@ def run_audio_mode_menu():
         embed_meta = resolve_embed_metadata()
         download_from_file(f_path, output_dir=out_dir, mode="audio", audio_format=af, audio_quality=aq, embed_metadata=embed_meta, is_bulk=False)
     elif sub_c == "3":
-        c_file = config_mgr.get_effective_cookie_file("youtube")
-        pl_url = choose_youtube_playlist_to_download(cookie_file=c_file)
+        policy = config_mgr.get_cookie_policy()
+        pl_url = choose_youtube_playlist_to_download(cookie_file=None)
         if not pl_url:
             return
-        if ("list=WL" in pl_url or "list=LL" in pl_url) and not c_file:
+        needs_auth = ("list=WL" in pl_url or "list=LL" in pl_url)
+        c_file = config_mgr.get_effective_cookie_file("youtube") if (needs_auth or policy == "always_use_cookies") else None
+        if needs_auth and not c_file:
             c_file = resolve_cookie_file("youtube", required=True)
             if not c_file:
                 return
@@ -109,7 +96,7 @@ def run_audio_mode_menu():
         _, _, af, aq = resolve_quality_settings(mode_override="audio")
         filters = prompt_smart_filters()
         embed_meta = resolve_embed_metadata()
-        download_urls([pl_url], output_dir=out_dir, cookie_file=c_file, mode="audio", audio_format=af, audio_quality=aq, smart_filters=filters, embed_metadata=embed_meta, is_bulk=True)
+        download_urls([pl_url], output_dir=out_dir, cookie_file=c_file, mode="audio", audio_format=af, audio_quality=aq, smart_filters=filters, embed_metadata=embed_meta, is_bulk=True, cookie_policy="auth_required" if needs_auth else policy)
     elif sub_c == "4":
         user_in = ask_input("[bold green]Enter username or channel URL[/bold green]")
         if not user_in:
@@ -139,9 +126,8 @@ def run_audio_mode_menu():
             if not out_dir:
                 return
             _, _, af, aq = resolve_quality_settings(mode_override="audio")
-            c_file = config_mgr.get_effective_cookie_file("soundcloud")
             embed_meta = resolve_embed_metadata()
-            download_urls([s_url], output_dir=out_dir, cookie_file=c_file, mode="audio", audio_format=af, audio_quality=aq, embed_metadata=embed_meta, is_bulk=False)
+            download_urls([s_url], output_dir=out_dir, mode="audio", audio_format=af, audio_quality=aq, embed_metadata=embed_meta, is_bulk=False, cookie_policy=config_mgr.get_cookie_policy())
         elif sc_pick == "set":
             s_url = ask_input("[bold yellow]Enter SoundCloud set / playlist URL[/bold yellow]")
             if not s_url:
@@ -150,10 +136,9 @@ def run_audio_mode_menu():
             if not out_dir:
                 return
             _, _, af, aq = resolve_quality_settings(mode_override="audio")
-            c_file = config_mgr.get_effective_cookie_file("soundcloud")
             filters = prompt_smart_filters()
             embed_meta = resolve_embed_metadata()
-            download_urls([s_url], output_dir=out_dir, cookie_file=c_file, mode="audio", audio_format=af, audio_quality=aq, smart_filters=filters, embed_metadata=embed_meta, is_bulk=True)
+            download_urls([s_url], output_dir=out_dir, mode="audio", audio_format=af, audio_quality=aq, smart_filters=filters, embed_metadata=embed_meta, is_bulk=True, cookie_policy=config_mgr.get_cookie_policy())
         elif sc_pick == "likes":
             u_in = ask_input("[bold yellow]Enter SoundCloud username or profile URL (leave empty for authenticated account)[/bold yellow]")
             if u_in is None:
@@ -176,7 +161,7 @@ def run_audio_mode_menu():
         if not out_dir:
             return
         _, _, af, aq = resolve_quality_settings(mode_override="audio")
-        c_file = config_mgr.get_effective_cookie_file("spotify")
+        c_file = config_mgr.get_effective_cookie_file("spotify") if config_mgr.get_cookie_policy() == "always_use_cookies" else None
         filters = prompt_smart_filters()
         embed_meta = resolve_embed_metadata()
         download_spotify_playlist(sp_url, output_dir=out_dir, cookie_file=c_file, audio_format=af, audio_quality=aq, smart_filters=filters, embed_metadata=embed_meta)

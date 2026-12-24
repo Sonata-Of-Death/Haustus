@@ -15,6 +15,7 @@ from core.constants import (
     A7_OK,
     A7_SIGNAL,
     A7_TEXT,
+    assign_menu_hotkey,
 )
 from core.cookies import (
     detect_account_username,
@@ -81,6 +82,7 @@ def manage_cookies_menu(cfg: ConfigManager):
                 {"key": "4", "title": "[DELETE] Delete Cookie Profile", "desc": "Remove profile and its stored cookies", "value": "delete"},
                 {"key": "5", "title": "[VERIFY] Verify Session Validity", "desc": "Test connection and authentication status", "value": "verify"},
                 {"key": "6", "title": "[TUTORIAL] View How-To Guide", "desc": "Step-by-step retrieval instructions", "value": "tutorial"},
+                {"key": "7", "title": f"[POLICY] Cookie Strategy ({cfg.get_cookie_policy()})", "desc": "Toggle public_first (try anon first) vs always_use_cookies", "value": "policy"},
                 {"key": "0", "title": "[BACK] Back to Platforms", "desc": "Return to platform selection", "value": "back"},
             ]
             act = interactive_select(
@@ -150,7 +152,7 @@ def manage_cookies_menu(cfg: ConfigManager):
                 if not profiles:
                     console.print("[yellow][!] No profiles configured yet.[/yellow]")
                     continue
-                p_opts = [{"key": str(i), "title": p["name"], "desc": "[Default Profile]" if p["name"] == def_name else "[Active Profile]", "value": p["name"]} for i, p in enumerate(profiles, 1)]
+                p_opts = [{"key": assign_menu_hotkey(i), "title": p["name"], "desc": "[Default Profile]" if p["name"] == def_name else "[Active Profile]", "value": p["name"]} for i, p in enumerate(profiles, 1)]
                 p_opts.append({"key": "0", "title": "[CANCEL] Cancel", "desc": "Cancel", "value": "cancel"})
                 chosen = interactive_select("SELECT DEFAULT PROFILE", p_opts, default_index=0, border_style="green")
                 if chosen not in ("cancel", "0"):
@@ -161,7 +163,7 @@ def manage_cookies_menu(cfg: ConfigManager):
                 if not profiles:
                     console.print("[yellow][!] No profiles configured yet.[/yellow]")
                     continue
-                p_opts = [{"key": str(i), "title": p["name"], "desc": "[Default Profile]" if p["name"] == def_name else "[Active Profile]", "value": p["name"]} for i, p in enumerate(profiles, 1)]
+                p_opts = [{"key": assign_menu_hotkey(i), "title": p["name"], "desc": "[Default Profile]" if p["name"] == def_name else "[Active Profile]", "value": p["name"]} for i, p in enumerate(profiles, 1)]
                 p_opts.append({"key": "0", "title": "[CANCEL] Cancel", "desc": "Cancel", "value": "cancel"})
                 chosen = interactive_select("SELECT PROFILE TO RENAME", p_opts, default_index=0, border_style="yellow")
                 if chosen not in ("cancel", "0"):
@@ -175,7 +177,7 @@ def manage_cookies_menu(cfg: ConfigManager):
                 if not profiles:
                     console.print("[yellow][!] No profiles configured yet.[/yellow]")
                     continue
-                p_opts = [{"key": str(i), "title": p["name"], "desc": "[Default Profile]" if p["name"] == def_name else "[Active Profile]", "value": p["name"]} for i, p in enumerate(profiles, 1)]
+                p_opts = [{"key": assign_menu_hotkey(i), "title": p["name"], "desc": "[Default Profile]" if p["name"] == def_name else "[Active Profile]", "value": p["name"]} for i, p in enumerate(profiles, 1)]
                 p_opts.append({"key": "0", "title": "[CANCEL] Cancel", "desc": "Cancel", "value": "cancel"})
                 chosen = interactive_select("SELECT PROFILE TO DELETE", p_opts, default_index=0, border_style="red")
                 if chosen not in ("cancel", "0"):
@@ -222,6 +224,12 @@ def manage_cookies_menu(cfg: ConfigManager):
             elif act == "tutorial":
                 show_cookie_tutorial(plat)
                 pause_prompt("Press [Enter] to return...")
+
+            elif act == "policy":
+                new_pol = "always_use_cookies" if cfg.get_cookie_policy() == "public_first" else "public_first"
+                cfg.set_cookie_policy(new_pol)
+                console.print(f"[bold green][OK] Cookie strategy updated to: {new_pol}[/bold green]")
+                time.sleep(0.5)
 
 def _select_audio_language(cfg: ConfigManager) -> None:
     """Prompt for preferred audio track language ISO code."""
@@ -462,7 +470,7 @@ def manage_folders_menu(cfg: ConfigManager):
         elif f_pick == "set_default":
             if not dirs:
                 continue
-            d_opts = [{"key": str(i), "title": os.path.basename(d) or d, "desc": d, "value": d} for i, d in enumerate(dirs, 1)]
+            d_opts = [{"key": assign_menu_hotkey(i), "title": os.path.basename(d) or d, "desc": d, "value": d} for i, d in enumerate(dirs, 1)]
             d_opts.append({"key": "0", "title": "[CANCEL] Cancel", "desc": "Cancel", "value": "cancel"})
             chosen = interactive_select("SELECT DEFAULT FOLDER", d_opts, default_index=0, border_style=A7_OK, breadcrumb="Settings  >  Folders  >  Set Default")
             if chosen not in ("cancel", "0"):
@@ -475,7 +483,7 @@ def manage_folders_menu(cfg: ConfigManager):
                 console.print(f"[{A7_MUTED}][!] Cannot remove the only remaining destination folder.[/{A7_MUTED}]")
                 pause_prompt("Press [Enter] to continue...")
                 continue
-            d_opts = [{"key": str(i), "title": os.path.basename(d) or d, "desc": d, "value": d} for i, d in enumerate(dirs, 1)]
+            d_opts = [{"key": assign_menu_hotkey(i), "title": os.path.basename(d) or d, "desc": d, "value": d} for i, d in enumerate(dirs, 1)]
             d_opts.append({"key": "0", "title": "[CANCEL] Cancel", "desc": "Cancel", "value": "cancel"})
             chosen = interactive_select("SELECT FOLDER TO REMOVE", d_opts, default_index=0, border_style=A7_DANGER, breadcrumb="Settings  >  Folders  >  Remove")
             if chosen not in ("cancel", "0"):
@@ -583,7 +591,7 @@ def manage_links_files_menu(cfg: ConfigManager):
                 console.print(f"[{A7_MUTED}][!] No links files registered yet.[/{A7_MUTED}]")
                 pause_prompt("Press [Enter] to continue...")
                 continue
-            fl_opts = [{"key": str(i), "title": os.path.basename(f), "desc": f, "value": f} for i, f in enumerate(files, 1)]
+            fl_opts = [{"key": assign_menu_hotkey(i), "title": os.path.basename(f), "desc": f, "value": f} for i, f in enumerate(files, 1)]
             fl_opts.append({"key": "0", "title": "[CANCEL] Cancel", "desc": "Cancel", "value": "cancel"})
             chosen = interactive_select("SELECT DEFAULT LINKS FILE", fl_opts, default_index=0, border_style=A7_OK, breadcrumb="Settings  >  Links Files  >  Set Default")
             if chosen not in ("cancel", "0"):
@@ -601,7 +609,7 @@ def manage_links_files_menu(cfg: ConfigManager):
                 console.print(f"[{A7_MUTED}][!] No files registered.[/{A7_MUTED}]")
                 pause_prompt("Press [Enter] to continue...")
                 continue
-            fl_opts = [{"key": str(i), "title": os.path.basename(f), "desc": f, "value": f} for i, f in enumerate(files, 1)]
+            fl_opts = [{"key": assign_menu_hotkey(i), "title": os.path.basename(f), "desc": f, "value": f} for i, f in enumerate(files, 1)]
             fl_opts.append({"key": "0", "title": "[CANCEL] Cancel", "desc": "Cancel", "value": "cancel"})
             chosen = interactive_select("SELECT FILE TO REMOVE", fl_opts, default_index=0, border_style=A7_DANGER, breadcrumb="Settings  >  Links Files  >  Remove")
             if chosen not in ("cancel", "0"):
@@ -791,6 +799,8 @@ def render_current_settings_panel(cfg: ConfigManager, print_to_console: bool = T
     t_beh.add_row("History bulk", cfg.get_archive_bulk_mode().capitalize())
     t_beh.add_row("History single", cfg.get_archive_single_mode().capitalize())
     t_beh.add_row("Missing file", cfg.get_archive_missing_policy().capitalize())
+    t_beh.add_row("Cookie policy", "Public first" if cfg.get_cookie_policy() == "public_first" else "Always cookies")
+    t_beh.add_row("Workers", str(cfg.get_default_workers()))
     p_beh = Panel(t_beh, title="BEHAVIOUR", title_align="left", box=BOX_STYLES["normal"], border_style=A7_SIGNAL)
 
     top_grid = Table.grid(expand=True)

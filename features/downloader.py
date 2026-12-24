@@ -47,7 +47,7 @@ from core.cookies import (
 )
 from core.instances import config_mgr, media_maestro
 from core.logging_utils import get_logger
-from core.resilience import SessionCheckpointLedger
+from core.resilience import SessionCheckpointLedger, classify_error
 from core.urls import (
     is_facebook_url,
     is_instagram_url,
@@ -267,6 +267,8 @@ def download_urls(
     use_checkpoint: bool = True,
     sponsorblock: str = None,
     dry_run: bool = False,
+    cookie_policy: str | None = None,
+    prefetched_info: dict[str, dict] | None = None,
 ):
     """Batch download URLs across all platforms."""
     cleaned_urls = [u.strip() for u in urls if u.strip() and not u.strip().startswith("#")]
@@ -319,8 +321,13 @@ def download_urls(
     if embed_metadata:
         console.print("[dim][METADATA] Auto-embedding cover art & track metadata active[/dim]")
 
+    effective_policy = (
+        "auth_required"
+        if (cookie_file or browser)
+        else (cookie_policy or config_mgr.get_cookie_policy())
+    )
     cj = None
-    if not cookie_file:
+    if not cookie_file and effective_policy in ("auth_required", "always_use_cookies"):
         has_ig = any(is_instagram_url(u) for u in cleaned_urls)
         has_tt = any(is_tiktok_url(u) for u in cleaned_urls)
         has_yt = any(is_youtube_url(u) for u in cleaned_urls)
@@ -354,6 +361,8 @@ def download_urls(
             cookie_file = get_effective_spotify_cookie_file()
         elif has_ig and not (has_tt or has_yt or has_x or has_sc or has_rd or has_fb or has_pin or has_tw or has_th or has_sp):
             cookie_file = get_effective_instagram_cookie_file()
+    elif effective_policy == "public_first":
+        console.print("[dim][AUTH] Public-first mode: trying anonymous first, silent cookie fallback if needed[/dim]")
 
     if cookie_file and os.path.isfile(cookie_file):
         cj = load_cookie_jar(cookie_file)
@@ -378,17 +387,16 @@ def download_urls(
     os.makedirs(abs_output_dir, exist_ok=True)
     initial_plat = _detect_url_platform(cleaned_urls[0]) if cleaned_urls else "Media"
 
+    has_any_yt = any(is_youtube_url(u) for u in cleaned_urls)
     ydl_opts = {
         "format": fmt_str,
         "merge_output_format": "mp4",
-        "ignoreerrors": True,
+        "ignoreerrors": False,
         "quiet": True,
         "no_warnings": True,
         "noprogress": True,
         "outtmpl": _resolve_ydl_outtmpl(abs_output_dir, initial_plat, organize_mode),
         "paths": {"temp": abs_output_dir},
-        "remote_components": ["ejs:github"],
-        "js_runtimes": {"node": {}},
         "http_headers": {
             "User-Agent": (
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -398,6 +406,9 @@ def download_urls(
             "Accept-Language": "en-US,en;q=0.9",
         },
     }
+    if has_any_yt:
+        ydl_opts["remote_components"] = ["ejs:github"]
+        ydl_opts["js_runtimes"] = {"node": {}}
 
     ydl_opts["_embed_metadata"] = embed_metadata
     ydl_opts["_audio_lang"] = audio_lang
@@ -476,7 +487,8 @@ def download_urls(
 
     dashboard = RichLiveDownloadDashboard(console)
     dashboard.set_output_dir(abs_output_dir)
-    ydl_opts["logger"] = YtdlQuietLogger(dashboard)
+    ydl_logger = YtdlQuietLogger(dashboard)
+    ydl_opts["logger"] = ydl_logger
     ydl_opts["progress_hooks"] = [dashboard.hook, _collect_finished]
     ydl_opts["postprocessor_hooks"] = [dashboard.postprocessor_hook]
 
@@ -509,6 +521,16 @@ def download_urls(
     skipped = initial_skipped
     failed = 0
     failed_urls_list = []
+    failed_reasons: dict[str, dict[str, str]] = {}
+    batch_dir_indexes: dict[str, DirectoryIndex] = {}
+
+    def _get_batch_dir_index(target_dir: str) -> DirectoryIndex:
+        key = os.path.abspath(target_dir)
+        idx = batch_dir_indexes.get(key)
+        if idx is None:
+            idx = DirectoryIndex(key)
+            batch_dir_indexes[key] = idx
+        return idx
 
     apply_resilient_ytdl_defaults(ydl_opts)
     ydl = None
@@ -602,7 +624,14 @@ def download_urls(
                 dashboard.start_item(index, title=display_name, platform=plat_name, mode=mode.upper(), quality=video_quality)
 
                 # Check shortcode early to avoid network call.
-                if item_id and is_archived(archive_set, item_id, plat or "media", output_dir=item_output_dir, mode=mode):
+                if item_id and is_archived(
+                    archive_set,
+                    item_id,
+                    plat or "media",
+                    output_dir=item_output_dir,
+                    mode=mode,
+                    dir_index=_get_batch_dir_index(item_output_dir),
+                ):
                     if not sys.stdout.isatty():
                         console.print(f"[bold blue]  [>>] [SKIPPED] Already downloaded & verified on disk ({plat.title() if plat else 'Media'} ID: {item_id})[/bold blue]")
                     skipped += 1
@@ -625,6 +654,9 @@ def download_urls(
                 prev_skipped = skipped
                 prev_failed = failed
                 max_retries = 3
+                last_item_error = ""
+                item_prefetch = prefetched_info.get(url) if prefetched_info else None
+                ydl_logger.reset_error()
 
                 for attempt in range(1, max_retries + 1):
                     try:
@@ -636,21 +668,40 @@ def download_urls(
                                 mode=mode, video_quality=video_quality,
                                 audio_format=audio_format, audio_quality=audio_quality,
                                 delay=delay, smart_filters=smart_filters,
-                                dashboard=dashboard
+                                dashboard=dashboard,
+                                prefetched_info=item_prefetch,
+                                cookie_policy=effective_policy,
                             )
                             successful += s_dl
                             skipped += s_skip
                             if s_fail > 0:
+                                last_item_error = getattr(ydl, "_last_yt_error", "") or ydl_logger.get_last_error()
+                                code, detail, retryable = classify_error(last_item_error)
+                                if retryable and attempt < max_retries:
+                                    wait_sec = (2, 5, 12)[min(attempt - 1, 2)]
+                                    dashboard.add_log("[WARN]", f"[{code}] {detail} - retry {attempt}/{max_retries} in {wait_sec}s")
+                                    dashboard.refresh(force=True)
+                                    ydl_logger.reset_error()
+                                    if interruptible_sleep(wait_sec):
+                                        was_cancelled = True
+                                        break
+                                    continue
                                 failed += s_fail
                                 if url not in failed_urls_list:
                                     failed_urls_list.append(url)
+                                failed_reasons[url] = {"code": code, "detail": detail}
                             break
 
                         elif is_tiktok_url(url):
                             if re.search(r"tiktok\.com/@[\w.-]+/?(?:$|[#?])", url):
-                                console.print("[cyan][*] TikTok profile detected: extracting all user videos...[/cyan]")
-                                info = ydl.extract_info(url, download=False)
-                                entries = list(info.get("entries") or [])
+                                console.print("[cyan][*] TikTok profile detected: extracting video list (fast flat mode)...[/cyan]")
+                                flat_opts = dict(ydl.params)
+                                flat_opts["extract_flat"] = "in_playlist"
+                                flat_opts["quiet"] = True
+                                flat_opts["no_warnings"] = True
+                                with yt_dlp.YoutubeDL(flat_opts) as flat_ydl:
+                                    info = flat_ydl.extract_info(url, download=False)
+                                entries = list((info or {}).get("entries") or [])
                                 if smart_filters and smart_filters.get("count_limit"):
                                     entries = entries[:smart_filters["count_limit"]]
                                 prof_dl = 0
@@ -695,10 +746,25 @@ def download_urls(
                                 break
 
                         elif is_instagram_url(url):
-                            info, is_single_post = extract_instagram_info(url, ydl)
+                            if item_prefetch:
+                                info, is_single_post = item_prefetch, True
+                            else:
+                                info, is_single_post = extract_instagram_info(
+                                    url, ydl, cookie_policy=effective_policy
+                                )
                             if not info:
-                                console.print(f"[bold yellow]  [!] Instagram post unavailable or deleted on server: {url}[/bold yellow]")
-                                dashboard.add_log("[WARN]", f"Post unavailable/deleted: {display_name}")
+                                last_item_error = getattr(ydl, "_last_ig_error", "") or ydl_logger.get_last_error()
+                                code, detail, retryable = classify_error(last_item_error)
+                                if retryable and attempt < max_retries:
+                                    wait_sec = (2, 5, 12)[min(attempt - 1, 2)]
+                                    dashboard.add_log("[WARN]", f"[{code}] {detail} - retry {attempt}/{max_retries} in {wait_sec}s")
+                                    dashboard.refresh(force=True)
+                                    if interruptible_sleep(wait_sec):
+                                        was_cancelled = True
+                                        break
+                                    continue
+                                console.print(f"[bold yellow]  [!] Instagram extraction failed [{code}]: {detail} ({url})[/bold yellow]")
+                                dashboard.add_log("[WARN]", f"[{code}] {detail}: {display_name}")
                                 break
 
                             if is_single_post:
@@ -875,27 +941,31 @@ def download_urls(
                             console.print(f"[bold yellow]  [>>] [SKIPPED] User skipped item: {display_name}[/bold yellow]")
                         break
                     except Exception as e:
-                        err_str = str(e).lower()
-                        if "skipped by user hotkey" in err_str:
+                        err_str = str(e)
+                        if "skipped by user hotkey" in err_str.lower():
                             skipped += 1
                             break
-                        is_net_err = any(k in err_str for k in ("getaddrinfo", "transport", "connection", "timed out", "timeout", "network"))
-                        if is_net_err and attempt < max_retries:
-                            wait_sec = attempt * 5
+                        last_item_error = err_str
+                        code, detail, retryable = classify_error(err_str)
+                        if retryable and attempt < max_retries:
+                            wait_sec = (2, 5, 12)[min(attempt - 1, 2)]
                             if not sys.stdout.isatty():
-                                console.print(f"[bold yellow]  [!] Network / DNS drop detected. Pausing {wait_sec}s for recovery (Attempt {attempt}/{max_retries})...[/bold yellow]")
-                            dashboard.add_log("[WARN]", f"Network pause {wait_sec}s ({attempt}/{max_retries})")
+                                console.print(f"[bold yellow]  [!] [{code}] {detail}. Retrying in {wait_sec}s ({attempt}/{max_retries})...[/bold yellow]")
+                            dashboard.add_log("[WARN]", f"[{code}] {detail} - retry {attempt}/{max_retries} in {wait_sec}s")
                             dashboard.refresh(force=True)
-                            time.sleep(wait_sec)
+                            if interruptible_sleep(wait_sec):
+                                was_cancelled = True
+                                break
                         else:
                             if not sys.stdout.isatty():
-                                console.print(f"[bold red][-] Error processing {url}: {e}[/bold red]")
-                            dashboard.add_log("[FAIL]", f"Error {display_name}: {e}")
+                                console.print(f"[bold red][-] [{code}] {detail} ({url})[/bold red]")
+                            dashboard.add_log("[FAIL]", f"[{code}] {detail} ({display_name})")
                             break
 
                 if successful > prev_successful:
                     st = "DONE"
                     msg = f"Finished: {display_name}"
+                    _get_batch_dir_index(item_output_dir).refresh()
                     remove_from_failed_urls(output_dir, url)
                     if item_id:
                         remove_from_failed_urls(output_dir, item_id)
@@ -920,9 +990,14 @@ def download_urls(
                         failed += 1
                     if url not in failed_urls_list:
                         failed_urls_list.append(url)
+                    if url not in failed_reasons:
+                        raw_err = last_item_error or ydl_logger.get_last_error()
+                        code, detail, _ = classify_error(raw_err)
+                        failed_reasons[url] = {"code": code, "detail": detail}
+                    rsn = failed_reasons[url]
                     if ledger:
-                        ledger.mark_failed(url, "download failed")
-                    dashboard.finish_item(index, status="FAIL", log_msg=f"Failed: {display_name}", done=successful, skip=skipped, fail=failed)
+                        ledger.mark_failed(url, f"[{rsn['code']}] {rsn['detail']}")
+                    dashboard.finish_item(index, status="FAIL", log_msg=f"[{rsn['code']}] {rsn['detail']} ({display_name})", done=successful, skip=skipped, fail=failed)
 
                 if index < len(cleaned_urls) and delay > 0:
                     dashboard.add_log("[INFO]", f"Cooldown pause ({delay}s)...")
@@ -973,6 +1048,7 @@ def download_urls(
         skipped=skipped,
         failed=failed,
         output_dir=output_dir,
-        failed_urls_list=failed_urls_list
+        failed_urls_list=failed_urls_list,
+        failed_reasons=failed_reasons,
     )
     return (successful, skipped, failed)

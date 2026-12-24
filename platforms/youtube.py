@@ -18,6 +18,7 @@ from core.archive import (
     sanitize_filename,
     tag_audio_metadata,
 )
+from core.constants import assign_menu_hotkey
 from core.instances import config_mgr
 from core.ytdl_format import (
     apply_resilient_ytdl_defaults,
@@ -27,7 +28,11 @@ from platforms.base import (
     filter_playlist_items,
 )
 from ui.components import ask_input, interactive_select
+from ui.dashboard import interruptible_sleep
 from ui.theme import console
+
+_USER_PLAYLISTS_CACHE: dict[str, tuple[float, list[dict]]] = {}
+_USER_PLAYLISTS_TTL = 600.0
 
 
 class _SilentYdlLogger:
@@ -50,29 +55,64 @@ class _SilentYdlLogger:
             self.last_error = str(msg).strip()
 
 
-def _download_youtube_with_anon_fallback(target_url: str, sub_opts: dict, retry_label: str) -> int:
-    """Download a YouTube item and retry anonymously if an authenticated session fails."""
-    has_cookies = bool(sub_opts.get("cookiejar") or sub_opts.get("cookiefile"))
-    ret = 1
-    apply_resilient_ytdl_defaults(sub_opts)
-    try:
-        with yt_dlp.YoutubeDL(sub_opts) as sub_ydl:
-            ret = sub_ydl.download([target_url])
-    except yt_dlp.utils.DownloadError:
-        ret = 1
+def _download_youtube_with_anon_fallback(
+    target_url: str,
+    sub_opts: dict,
+    retry_label: str,
+    cookie_policy: str = "public_first",
+    fallback_cookie_file: str | None = None,
+    prefetched_info: dict | None = None,
+) -> tuple[int, str]:
+    """Download a YouTube item honoring public_first or auth_required policy.
 
+    Returns (return_code, last_error_message).
+    """
+    err_logger = _SilentYdlLogger()
+    run_opts = dict(sub_opts)
+    run_opts["logger"] = err_logger
+    run_opts.setdefault("ignoreerrors", False)
+    has_cookies = bool(run_opts.get("cookiejar") or run_opts.get("cookiefile"))
+
+    def _run_once(opts: dict, info: dict | None) -> int:
+        apply_resilient_ytdl_defaults(opts)
+        try:
+            with yt_dlp.YoutubeDL(opts) as runner:
+                if info is not None and not info.get("_is_flat") and info.get("formats"):
+                    res = runner.process_ie_result(info, download=True)
+                    return 0 if res is not None else 1
+                return runner.download([target_url])
+        except yt_dlp.utils.DownloadError as exc:
+            err_logger.error(str(exc))
+            return 1
+        except Exception as exc:
+            err_logger.error(str(exc))
+            return 1
+
+    # Public-first: try anonymously first, silently fall back to cookies only on failure.
+    if cookie_policy == "public_first" and not has_cookies:
+        ret = _run_once(run_opts, prefetched_info)
+        if ret == 0:
+            return 0, ""
+        fb_cookie = fallback_cookie_file or config_mgr.get_effective_cookie_file("youtube")
+        if fb_cookie and os.path.isfile(fb_cookie):
+            auth_opts = dict(run_opts)
+            auth_opts["cookiefile"] = fb_cookie
+            auth_opts.pop("cookiejar", None)
+            err_logger.last_error = ""
+            ret = _run_once(auth_opts, None)
+            return ret, "" if ret == 0 else err_logger.last_error
+        return ret, err_logger.last_error
+
+    # Authenticated-first (or explicit cookiefile attached): try cookies, fall back to anon.
+    ret = _run_once(run_opts, prefetched_info)
     if ret != 0 and has_cookies:
         console.print(f"[yellow]  [!] {retry_label} (HTTP 403 or session error). Retrying anonymously...[/yellow]")
-        anon_opts = dict(sub_opts)
+        anon_opts = dict(run_opts)
         anon_opts.pop("cookiejar", None)
         anon_opts.pop("cookiefile", None)
-        apply_resilient_ytdl_defaults(anon_opts)
-        try:
-            with yt_dlp.YoutubeDL(anon_opts) as anon_ydl:
-                ret = anon_ydl.download([target_url])
-        except yt_dlp.utils.DownloadError:
-            ret = 1
-    return ret
+        err_logger.last_error = ""
+        ret = _run_once(anon_opts, None)
+    return ret, "" if ret == 0 else err_logger.last_error
 
 
 def _maybe_tag_youtube_audio(
@@ -85,9 +125,10 @@ def _maybe_tag_youtube_audio(
     album: str,
     date: str | None,
     cover_url: str | None,
+    already_embedded: bool = False,
 ) -> None:
-    """Embed audio metadata and cover art after a successful audio download."""
-    if mode != "audio" or not embed_meta or not item_id:
+    """Embed audio metadata and cover art if yt-dlp has not already embedded them."""
+    if mode != "audio" or not embed_meta or not item_id or already_embedded:
         return
     media_f = find_downloaded_media_file(target_dir, item_id)
     if media_f:
@@ -113,12 +154,29 @@ def process_youtube_url(
     audio_quality: str = "192",
     delay: float = 2.0,
     smart_filters: dict = None,
-    dashboard: Any = None
+    dashboard: Any = None,
+    prefetched_info: dict | None = None,
+    cookie_policy: str = "public_first",
+    fallback_cookie_file: str | None = None,
 ) -> tuple[str, int, int, int]:
-    """Download YouTube video, short, or audio."""
+    """Download YouTube video, short, playlist, or audio using flat discovery when applicable."""
     try:
-        console.print(f"[cyan]  [*] Inspecting YouTube media information: {url}[/cyan]")
-        info = ydl.extract_info(url, download=False)
+        info = prefetched_info
+        if info is None:
+            console.print(f"[cyan]  [*] Inspecting YouTube media information: {url}[/cyan]")
+            is_playlist_url = ("list=" in url) or ("/channel/" in url) or ("/@" in url) or ("/playlist" in url) or ("/videos" in url) or ("/shorts" in url)
+            if is_playlist_url and isinstance(getattr(ydl, "params", None), dict):
+                prev_flat = ydl.params.get("extract_flat")
+                ydl.params["extract_flat"] = "in_playlist"
+                try:
+                    info = ydl.extract_info(url, download=False)
+                finally:
+                    if prev_flat is None:
+                        ydl.params.pop("extract_flat", None)
+                    else:
+                        ydl.params["extract_flat"] = prev_flat
+            else:
+                info = ydl.extract_info(url, download=False)
         if not info:
             console.print("[bold red]  [-] Could not retrieve YouTube video info.[/bold red]")
             return (RESULT_FAILED, 0, 0, 1)
@@ -205,8 +263,17 @@ def process_youtube_url(
                 if embed_meta:
                     sub_opts["writethumbnail"] = True
 
-                ret = _download_youtube_with_anon_fallback(entry_url, sub_opts, "Item cookie session rejected")
+                ret_val = _download_youtube_with_anon_fallback(
+                    entry_url,
+                    sub_opts,
+                    "Item cookie session rejected",
+                    cookie_policy=cookie_policy,
+                    fallback_cookie_file=fallback_cookie_file,
+                )
+                ret = ret_val[0] if isinstance(ret_val, tuple) else ret_val
+                err_msg = ret_val[1] if isinstance(ret_val, tuple) else ""
                 if ret == 0 and (not entry_id or check_disk_presence(playlist_dir, entry_id)):
+                    has_embed_pp = any(p.get("key") == "EmbedThumbnail" for p in pps)
                     _maybe_tag_youtube_audio(
                         playlist_dir,
                         entry_id,
@@ -217,6 +284,7 @@ def process_youtube_url(
                         album=playlist_title,
                         date=entry.get("upload_date"),
                         cover_url=entry.get("thumbnail"),
+                        already_embedded=has_embed_pp,
                     )
                     if entry_id:
                         add_to_archive(pl_archive_path, entry_id, "youtube")
@@ -228,11 +296,14 @@ def process_youtube_url(
                         dashboard.finish_item(p_idx, status="DONE", done=pl_dl, skip=pl_skip, fail=pl_fail)
                 else:
                     pl_fail += 1
+                    if err_msg and dashboard:
+                        dashboard.add_log("[FAIL]", f"{entry_title}: {err_msg}")
                     if dashboard:
                         dashboard.finish_item(p_idx, status="FAIL", done=pl_dl, skip=pl_skip, fail=pl_fail)
 
                 if delay > 0:
-                    time.sleep(delay)
+                    if interruptible_sleep(delay):
+                        break
 
             status = RESULT_DOWNLOADED if pl_dl > 0 else (RESULT_SKIPPED if pl_skip > 0 and pl_fail == 0 else RESULT_FAILED)
             return (status, pl_dl, pl_skip, pl_fail)
@@ -284,8 +355,18 @@ def process_youtube_url(
                 q_label = f"({video_quality}p with merged audio)" if video_quality and video_quality != "best" else "(Full HD/Best with merged audio)"
                 console.print(f"[bold green]  [VIDEO] Downloading YouTube video {q_label}: {clean_title}[/bold green]")
 
-            ret = _download_youtube_with_anon_fallback(url, sub_opts, "YouTube cookie session rejected")
+            ret_val = _download_youtube_with_anon_fallback(
+                url,
+                sub_opts,
+                "YouTube cookie session rejected",
+                cookie_policy=cookie_policy,
+                fallback_cookie_file=fallback_cookie_file,
+                prefetched_info=prefetched_info,
+            )
+            ret = ret_val[0] if isinstance(ret_val, tuple) else ret_val
+            err_msg = ret_val[1] if isinstance(ret_val, tuple) else ""
             if ret == 0 and check_disk_presence(target_dir, video_id):
+                has_embed_pp = any(p.get("key") == "EmbedThumbnail" for p in pps)
                 _maybe_tag_youtube_audio(
                     target_dir,
                     video_id,
@@ -296,11 +377,16 @@ def process_youtube_url(
                     album=info.get("album") or info.get("playlist_title") or f"{uploader} - YouTube",
                     date=info.get("upload_date"),
                     cover_url=info.get("thumbnail"),
+                    already_embedded=has_embed_pp,
                 )
                 add_to_archive(archive_path, video_id, "youtube")
                 archive_set.add(f"youtube {video_id}")
                 return (RESULT_DOWNLOADED, 1, 0, 0)
 
+            if err_msg:
+                ydl._last_yt_error = err_msg  # type: ignore[attr-defined]
+                if dashboard:
+                    dashboard.add_log("[FAIL]", f"{clean_title}: {err_msg}")
             return (RESULT_FAILED, 0, 0, 1)
 
     except Exception as e:
@@ -357,34 +443,62 @@ def fetch_youtube_user_playlists(cookie_file: str = None) -> list[dict]:
 
     return playlists
 
-def choose_youtube_playlist_to_download(cookie_file: str = None) -> str | None:
-    """Prompt user to select YouTube playlist."""
-    playlists = fetch_youtube_user_playlists(cookie_file=cookie_file)
-    opts = []
-    for i, pl in enumerate(playlists, 1):
-        opts.append({
-            "key": str(i),
-            "title": pl["title"],
-            "desc": pl["desc"],
-            "value": pl["url"]
-        })
-    opts.append({
-        "key": str(len(opts) + 1),
-        "title": "[CUSTOM] Enter Playlist URL Manually",
-        "desc": "Paste any public, unlisted, or private playlist URL",
-        "value": "custom"
-    })
-    opts.append({
-        "key": "0",
-        "title": "[BACK] Cancel",
-        "desc": "Return to previous menu",
-        "value": "cancel"
-    })
+def choose_youtube_playlist_to_download(cookie_file: str = None, fetch_account_now: bool = False) -> str | None:
+    """Prompt user to select YouTube playlist without blocking menu startup."""
+    default_playlists = [
+        {"id": "WL", "title": "Watch Later (WL)", "desc": "Official YouTube Watch Later queue", "url": "https://www.youtube.com/playlist?list=WL"},
+        {"id": "LL", "title": "Liked Videos (LL)", "desc": "All videos you have liked on YouTube", "url": "https://www.youtube.com/playlist?list=LL"},
+    ]
+    effective_cookie = cookie_file or config_mgr.get_effective_cookie_file("youtube")
+    cache_key = effective_cookie or ""
+    playlists: list[dict] = list(default_playlists)
 
-    chosen = interactive_select("SELECT YOUTUBE PLAYLIST", opts, default_index=0, border_style="red")
-    if chosen in ("cancel", "0"):
-        return None
-    if chosen == "custom":
-        url = ask_input("[bold green]Enter YouTube Playlist URL[/bold green]")
-        return url.strip() if url else None
-    return chosen
+    cached = _USER_PLAYLISTS_CACHE.get(cache_key)
+    if fetch_account_now or (cached and (time.monotonic() - cached[0]) < _USER_PLAYLISTS_TTL):
+        if cached and not fetch_account_now and (time.monotonic() - cached[0]) < _USER_PLAYLISTS_TTL:
+            playlists = cached[1]
+        else:
+            playlists = fetch_youtube_user_playlists(cookie_file=effective_cookie)
+            _USER_PLAYLISTS_CACHE[cache_key] = (time.monotonic(), playlists)
+
+    while True:
+        opts = []
+        for i, pl in enumerate(playlists, 1):
+            opts.append({
+                "key": assign_menu_hotkey(i),
+                "title": pl["title"],
+                "desc": pl["desc"],
+                "value": pl["url"],
+            })
+        if effective_cookie and not cached:
+            opts.append({
+                "key": assign_menu_hotkey(len(opts) + 1),
+                "title": "[LOAD] Fetch My Account Playlists",
+                "desc": "Query YouTube for your saved & created playlists (cached 10 min)",
+                "value": "load_account",
+            })
+        opts.append({
+            "key": assign_menu_hotkey(len(opts) + 1),
+            "title": "[CUSTOM] Enter Playlist URL Manually",
+            "desc": "Paste any public, unlisted, or private playlist URL",
+            "value": "custom",
+        })
+        opts.append({
+            "key": "0",
+            "title": "[BACK] Cancel",
+            "desc": "Return to previous menu",
+            "value": "cancel",
+        })
+
+        chosen = interactive_select("SELECT YOUTUBE PLAYLIST", opts, default_index=0, border_style="red")
+        if chosen in ("cancel", "0"):
+            return None
+        if chosen == "load_account":
+            playlists = fetch_youtube_user_playlists(cookie_file=effective_cookie)
+            cached = (time.monotonic(), playlists)
+            _USER_PLAYLISTS_CACHE[cache_key] = cached
+            continue
+        if chosen == "custom":
+            url = ask_input("[bold green]Enter YouTube Playlist URL[/bold green]")
+            return url.strip() if url else None
+        return chosen

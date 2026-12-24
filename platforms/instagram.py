@@ -53,72 +53,99 @@ def get_instagram_best_image_url(entry: dict) -> str | None:
     return valid[-1]["url"]
 
 class SilentProbeLogger:
+    """Quiet probe logger that preserves the last error message for diagnostics."""
+
+    def __init__(self):
+        self.last_error = ""
+
     def debug(self, msg): pass
     def info(self, msg): pass
     def warning(self, msg): pass
-    def error(self, msg): pass
 
-def extract_instagram_info(url: str, ydl: yt_dlp.YoutubeDL) -> tuple[dict | None, bool]:
-    """Extract Instagram post metadata."""
-    # Probe with cookies using quiet logger.
-    probe_opts = dict(ydl.params)
-    probe_opts["logger"] = SilentProbeLogger()
-    probe_opts["quiet"] = True
-    probe_opts["no_warnings"] = True
-    apply_resilient_ytdl_defaults(probe_opts)
+    def error(self, msg):
+        if msg:
+            self.last_error = str(msg).strip()
 
+
+def _try_ig_extract(url: str, opts: dict) -> tuple[dict | None, bool, str]:
+    """Run one Instagram extraction attempt and return (info, is_single, error_msg)."""
+    probe_logger = SilentProbeLogger()
+    run_opts = dict(opts)
+    run_opts["logger"] = probe_logger
+    run_opts["quiet"] = True
+    run_opts["no_warnings"] = True
+    apply_resilient_ytdl_defaults(run_opts)
     try:
-        with yt_dlp.YoutubeDL(probe_opts) as probe_ydl:
+        with yt_dlp.YoutubeDL(run_opts) as probe_ydl:
             ie = yt_dlp.extractor.get_info_extractor("Instagram")(probe_ydl)
             if ie.suitable(url):
                 try:
                     info = ie._real_extract(url)
                     if info:
-                        return info, True
+                        return info, True, ""
                 except Exception as e:
                     err_str = str(e).lower()
                     if any(k in err_str for k in ("getaddrinfo", "transport", "connection", "timed out", "timeout")):
                         raise
+                    probe_logger.last_error = str(e).strip()
             try:
                 info = probe_ydl.extract_info(url, download=False)
                 if info:
-                    return info, False
+                    return info, False, ""
             except Exception as e:
                 err_str = str(e).lower()
                 if any(k in err_str for k in ("getaddrinfo", "transport", "connection", "timed out", "timeout")):
                     raise
+                probe_logger.last_error = str(e).strip()
     except Exception as e:
         err_str = str(e).lower()
         if any(k in err_str for k in ("getaddrinfo", "transport", "connection", "timed out", "timeout")):
             raise
+        probe_logger.last_error = str(e).strip()
+    return None, False, probe_logger.last_error
 
-    # Fall back to anonymous extraction if authenticated session returns empty response.
-    has_cookies = bool(ydl.params.get("cookiefile") or getattr(ydl, "cookiejar", None) or ydl.params.get("cookiesfrombrowser"))
+
+def extract_instagram_info(
+    url: str,
+    ydl: yt_dlp.YoutubeDL,
+    cookie_policy: str = "public_first",
+    fallback_cookie_file: str | None = None,
+) -> tuple[dict | None, bool]:
+    """Extract Instagram post metadata honoring public_first or auth_required cookie policy."""
+    base_opts = dict(ydl.params)
+    has_cookies = bool(base_opts.get("cookiefile") or getattr(ydl, "cookiejar", None) or base_opts.get("cookiesfrombrowser"))
+
+    anon_opts = dict(base_opts)
+    anon_opts.pop("cookiefile", None)
+    anon_opts.pop("cookiejar", None)
+    anon_opts.pop("cookiesfrombrowser", None)
+
+    last_err = ""
+    if cookie_policy == "public_first" and not has_cookies:
+        info, is_single, last_err = _try_ig_extract(url, anon_opts)
+        if info:
+            return info, is_single
+        fb_cookie = fallback_cookie_file or get_effective_instagram_cookie_file()
+        if fb_cookie and os.path.isfile(fb_cookie):
+            auth_opts = dict(anon_opts)
+            auth_opts["cookiefile"] = fb_cookie
+            info, is_single, auth_err = _try_ig_extract(url, auth_opts)
+            if info:
+                return info, is_single
+            last_err = auth_err or last_err
+        ydl._last_ig_error = last_err  # type: ignore[attr-defined]
+        return None, False
+
+    # auth_required or explicit cookies already attached: try authenticated first, then anonymous.
+    info, is_single, last_err = _try_ig_extract(url, base_opts)
+    if info:
+        return info, is_single
     if has_cookies:
-        try:
-            anon_opts = dict(ydl.params)
-            anon_opts.pop("cookiefile", None)
-            anon_opts.pop("cookiejar", None)
-            anon_opts.pop("cookiesfrombrowser", None)
-            anon_opts["logger"] = SilentProbeLogger()
-            anon_opts["quiet"] = True
-            anon_opts["no_warnings"] = True
-            apply_resilient_ytdl_defaults(anon_opts)
-            with yt_dlp.YoutubeDL(anon_opts) as anon_ydl:
-                anon_ie = yt_dlp.extractor.get_info_extractor("Instagram")(anon_ydl)
-                if anon_ie.suitable(url):
-                    try:
-                        info = anon_ie._real_extract(url)
-                        if info:
-                            return info, True
-                    except Exception:
-                        pass
-                info = anon_ydl.extract_info(url, download=False)
-                if info:
-                    return info, False
-        except Exception:
-            pass
-
+        info, is_single, anon_err = _try_ig_extract(url, anon_opts)
+        if info:
+            return info, is_single
+        last_err = anon_err or last_err
+    ydl._last_ig_error = last_err  # type: ignore[attr-defined]
     return None, False
 
 def process_instagram_post(

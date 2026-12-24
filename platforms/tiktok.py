@@ -32,9 +32,23 @@ from platforms.base import resolve_collection_target_dir, run_collection_invento
 from ui.components import ask_input
 from ui.theme import console
 
+_tikwm_fail_count = 0
+_tikwm_cooldown_until = 0.0
+
+
+def reset_tikwm_circuit() -> None:
+    """Reset tikwm.com API circuit breaker (primarily for tests)."""
+    global _tikwm_fail_count, _tikwm_cooldown_until
+    _tikwm_fail_count = 0
+    _tikwm_cooldown_until = 0.0
+
 
 def fetch_tiktok_api_data(url: str) -> dict | None:
-    """Fetch unwatermarked media data from TikTok via high-speed API."""
+    """Fetch unwatermarked media data from TikTok via high-speed API with short cooldown."""
+    global _tikwm_fail_count, _tikwm_cooldown_until
+    now = time.monotonic()
+    if now < _tikwm_cooldown_until:
+        return None
     api_endpoint = f"https://www.tikwm.com/api/?url={urllib.parse.quote(url)}"
     headers = {
         "User-Agent": (
@@ -44,13 +58,18 @@ def fetch_tiktok_api_data(url: str) -> dict | None:
         )
     }
     try:
-        resp = requests.get(api_endpoint, headers=headers, timeout=20)
+        resp = requests.get(api_endpoint, headers=headers, timeout=6)
         if resp.status_code == 200:
             data = resp.json()
             if data.get("code") == 0 and data.get("data"):
+                _tikwm_fail_count = 0
                 return data.get("data")
+        if resp.status_code == 429 or resp.status_code >= 500:
+            _tikwm_fail_count += 1
     except Exception:
-        pass
+        _tikwm_fail_count += 1
+    if _tikwm_fail_count >= 2:
+        _tikwm_cooldown_until = now + 60.0
     return None
 
 def process_tiktok_post(
