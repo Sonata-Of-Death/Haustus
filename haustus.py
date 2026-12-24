@@ -43,8 +43,8 @@ from core.cookies import (
     prepare_x_cookies,
 )
 from core.doctor import run_diagnostics
-from core.engine import HighThroughputEngine
 from core.logging_utils import configure_logging, get_logger
+from core.subscriptions import SubscriptionManager
 from core.updater import start_background_update_check
 from features.audio_mode import (
     run_audio_mode_menu,
@@ -87,6 +87,10 @@ from features.settings import (
 )
 from features.single_download import (
     run_single_video_menu,
+)
+from features.subscriptions import (
+    run_subscriptions_menu,
+    sync_all_subscriptions,
 )
 from platforms.facebook import (
     download_facebook_saved_videos,
@@ -219,6 +223,7 @@ def interactive_menu():
             MenuItem("7", "Creator Profiles & Feeds", "Instagram stories, TikTok profiles, X timelines, Threads", group="CHANNELS", value="7"),
             MenuItem("8", "Reposts & Retweets", "TikTok Reposted videos, Instagram Reposts archive, X/Twitter Retweets", group="LIBRARY", value="8"),
             MenuItem("C", "History & Retry Failed", "Browse recent archive history and one-click retry failed URLs", group="LIBRARY", value="C"),
+            MenuItem("D", "Subscriptions & Sync All", "Save favorite channels/playlists and download only new items", group="CHANNELS", value="D"),
             MenuItem("A", "Clipboard Watcher", "Live terminal clipboard monitor with selective queue or auto-download", group="TOOLS", value="A"),
             MenuItem("B", "Local Media Tools", "Extract audio, convert format, compress video, trim, master & tag", group="TOOLS", value="B"),
             MenuItem("9", "Settings & Accounts", "11 platform credentials, speed limiter, missing file policy, folder presets", group="SYSTEM", value="9"),
@@ -244,6 +249,7 @@ def interactive_menu():
                 "A": [("Mode", config_mgr.get_clipboard_watcher_mode().upper()), ("Scope", config_mgr.get_clipboard_watcher_scope()), ("Controls", "Space toggle, P pause, F filter, D download")],
                 "B": [("Tools", "Extract Audio, Convert, Compress, Trim"), ("Mastering", "EBU R128 loudness normalization"), ("Tagging", "Title, Artist, Album & Cover Art")],
                 "C": [("Archive", ".download_history.txt disk verification"), ("Recovery", "One-click retry of failed_urls.txt"), ("CLI", "--retry-failed")],
+                "D": [("Saved", f"{len(SubscriptionManager().list_all())} subscriptions"), ("Sync", "Flat discovery + archive delta only"), ("CLI", "--sync / --sync-add")],
                 "9": [("Sessions", f"11 Platforms ({sum(1 for p in PLATFORMS_REGISTRY if config_mgr.get_cookie_profiles(p['id']))} signed in)"), ("Limiter", config_mgr.get_default_speed_limit() or "Unlimited"), ("Folder", os.path.basename(config_mgr.get_default_output_dir()) or config_mgr.get_default_output_dir())],
                 "0": [("Status", "Clean exit"), ("Sessions", "All auth sessions preserved safely"), ("Workstation", f"Haustus Opus #{A7_OPUS}")]
             }
@@ -279,7 +285,7 @@ def interactive_menu():
             breadcrumb="Main Menu",
             default_index=0,
             details_generator=_main_details,
-            footer_keys="[Up/Down] Move [Enter] Open [1-9/A-C] Jump [H/?] Help [Esc] Back [Q] Quit",
+            footer_keys="[Up/Down] Move [Enter] Open [1-9/A-D] Jump [H/?] Help [Esc] Back [Q] Quit",
             banner=render_banner,
         )
 
@@ -314,6 +320,8 @@ def interactive_menu():
             run_local_media_tools_menu()
         elif choice_up == "C":
             run_history_browser_menu()
+        elif choice_up == "D":
+            run_subscriptions_menu()
         elif choice_up == "9":
             manage_configuration_menu(config_mgr)
 
@@ -369,7 +377,14 @@ def main():
     parser.add_argument("--aria2", action="store_true", help="Enable segmented 16-connection multi-stream download via aria2c")
     parser.add_argument("--normalize", action="store_true", help="Enable two-pass EBU R128 (-16 LUFS) loudness normalization")
     parser.add_argument("--transcode", action="store_true", help="Enable GPU-accelerated video transcoding (NVENC/VAAPI/AV1)")
-    parser.add_argument("--parallel", action="store_true", help="Enable high-throughput multi-threaded parallel batch execution")
+    parser.add_argument("--parallel", action="store_true", help="Enable parallel downloads (equivalent to --workers 4)")
+    parser.add_argument("--workers", type=int, default=None, help="Concurrent video download workers (1-8; default from Settings: 1)")
+    parser.add_argument("--template", default=None, help="Custom filename template (e.g. '[Date] - [Creator] - [Title]')")
+    parser.add_argument("--sync", action="store_true", help="Sync all enabled subscriptions (download only new items)")
+    parser.add_argument("--sync-add", help="Add a channel, playlist, or profile URL to subscriptions")
+    parser.add_argument("--sync-name", help="Optional display name for --sync-add")
+    parser.add_argument("--sync-list", action="store_true", help="List saved subscriptions and exit")
+    parser.add_argument("--sync-remove", help="Remove a subscription by ID, name, or URL")
     parser.add_argument("--debug", action="store_true", help="Enable verbose debug logging to private log file")
     parser.add_argument("--proxy", help="HTTP/HTTPS/SOCKS5 proxy URI (e.g. http://127.0.0.1:7890)")
     parser.add_argument("--speed-limit", help="Download bandwidth speed limit (e.g. '2M', '5M', '10M', '500K')")
@@ -488,7 +503,41 @@ def main():
         )
         return
 
-    if args.parallel and (args.file or args.urls):
+    cli_workers = args.workers if args.workers is not None else (4 if args.parallel else None)
+
+    if args.sync_add:
+        sub = SubscriptionManager().add(args.sync_add, name=args.sync_name)
+        console.print(f"[bold {A7_OK}][OK] Added subscription: {sub.name} (id={sub.id}, platform={sub.platform})[/bold {A7_OK}]")
+        return
+
+    if args.sync_list:
+        subs = SubscriptionManager().list_all()
+        if not subs:
+            console.print("[dim]No subscriptions configured yet.[/dim]")
+            return
+        for s in subs:
+            state = "ON" if s.enabled else "OFF"
+            console.print(f"[{state}] {s.id} | {s.name} ({s.platform}) | {s.url} | last={s.last_synced_at or 'never'}")
+        return
+
+    if args.sync_remove:
+        ok = SubscriptionManager().remove(args.sync_remove)
+        if ok:
+            console.print(f"[bold {A7_OK}][OK] Removed subscription: {args.sync_remove}[/bold {A7_OK}]")
+        else:
+            console.print(f"[bold {A7_DANGER}][-] Subscription not found: {args.sync_remove}[/bold {A7_DANGER}]")
+        return
+
+    if args.sync:
+        sync_all_subscriptions(
+            output_dir=args.output,
+            workers=cli_workers,
+            dry_run=args.dry_run,
+            filename_template=args.template,
+        )
+        return
+
+    if (args.parallel or (cli_workers is not None and cli_workers > 1)) and (args.file or args.urls):
         urls_to_download = []
         if args.file and os.path.isfile(args.file):
             with open(args.file, "r", encoding="utf-8") as f:
@@ -497,23 +546,30 @@ def main():
             urls_to_download.extend([u.strip() for u in args.urls if u.strip() and not u.strip().startswith("#")])
 
         if urls_to_download:
-            console.print(f"[bold cyan][*] Launching High-Throughput Parallel Engine for {len(urls_to_download)} items...[/bold cyan]")
-            engine = HighThroughputEngine(
+            download_urls(
+                urls_to_download,
                 output_dir=args.output,
                 cookie_file=cookie_file,
-                use_aria2=args.aria2,
-                proxy=args.proxy
-            )
-            res = engine.download_batch_parallel(
-                urls=urls_to_download,
                 mode=mode,
                 video_quality=video_quality,
                 audio_format=audio_format,
                 audio_quality=audio_quality,
+                delay=args.delay,
+                use_aria2=args.aria2,
                 normalize=args.normalize,
-                transcode=args.transcode
+                transcode=args.transcode,
+                proxy=args.proxy,
+                smart_filters=cli_smart_filters,
+                embed_metadata=cli_embed_metadata,
+                is_bulk=True,
+                use_archive=cli_use_archive,
+                clip_range=args.clip,
+                subtitles=args.subtitles,
+                sponsorblock=args.sponsorblock,
+                dry_run=args.dry_run,
+                workers=cli_workers,
+                filename_template=args.template,
             )
-            console.print(f"[bold green][OK] Parallel batch finished: {res['succeeded']} succeeded, {res['failed']} failed.[/bold green]")
             return
 
     if args.saved:
