@@ -814,6 +814,7 @@ def run_preflight_screen(
     smart_filters = None
     clip_range = None
     subtitles = False
+    workers = config_mgr.get_default_workers()
 
     if not sys.stdin.isatty():
         return {
@@ -826,6 +827,7 @@ def run_preflight_screen(
             "smart_filters": smart_filters,
             "clip_range": clip_range,
             "subtitles": subtitles,
+            "workers": workers,
         }
 
     while True:
@@ -858,6 +860,7 @@ def run_preflight_screen(
         ]
         if not is_single:
             items.insert(3, MenuItem("S", f"Filters:   {filt_summary}", "Configure Date, Duration, or Count limits [S]", group="PRE-FLIGHT CONFIGURATION", value="filters"))
+            items.insert(4, MenuItem("W", f"Workers:   {workers} concurrent", "Cycle parallel downloads 1 -> 2 -> 3 -> 4 [W]", group="PRE-FLIGHT CONFIGURATION", value="workers"))
         items.append(MenuItem("0", "Cancel", "Return to previous menu", group="SYSTEM", danger=True, value="cancel"))
 
         def _preflight_details(active_item: MenuItem):
@@ -870,6 +873,7 @@ def run_preflight_screen(
             t.add_row("Quality", Text(q_summary, style=f"bold {A7_SIGNAL}"))
             if not is_single:
                 t.add_row("Filters", Text(filt_summary, style=f"{A7_BRASS}"))
+                t.add_row("Workers", Text(f"{workers} concurrent", style=f"bold {A7_SIGNAL}" if workers > 1 else f"{A7_TEXT}"))
             t.add_row("Metadata", Text(meta_summary, style=f"{A7_TEXT}"))
             t.add_row("Clip Range", Text(clip_summary, style=f"{A7_SIGNAL}" if clip_range else f"dim {A7_MUTED}"))
             t.add_row("Subtitles", Text(sub_summary, style=f"bold {A7_OK}" if subtitles else f"dim {A7_MUTED}"))
@@ -897,7 +901,10 @@ def run_preflight_screen(
                 "smart_filters": smart_filters,
                 "clip_range": clip_range,
                 "subtitles": subtitles,
+                "workers": workers,
             }
+        elif choice == "workers":
+            workers = (workers % 4) + 1
         elif choice == "folder":
             new_dir = resolve_output_dir(prompt_override=True)
             if new_dir:

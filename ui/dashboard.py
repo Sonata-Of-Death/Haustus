@@ -7,6 +7,7 @@ import sys
 import textwrap
 import threading
 import time
+from dataclasses import dataclass
 from typing import Any
 
 from rich.console import Console
@@ -206,6 +207,49 @@ def interruptible_sleep(duration: float) -> bool:
         elapsed += step
     return False
 
+@dataclass
+class WorkerSlot:
+    """Live progress snapshot for a single concurrent download worker."""
+
+    worker_id: int
+    item_index: int = 0
+    title: str = ""
+    platform: str = ""
+    mode: str = "VIDEO"
+    quality: str = "best"
+    percent: float = 0.0
+    speed_bytes: float = 0.0
+    speed_str: str = "--.- MB/s"
+    eta_str: str = "--:--"
+    size_str: str = "- / -"
+    stage: str = "idle"
+    active: bool = False
+
+
+def _fmt_bytes(b: float) -> str:
+    if b >= 1024 * 1024 * 1024:
+        return f"{b / (1024 * 1024 * 1024):.1f} GB"
+    if b >= 1024 * 1024:
+        return f"{b / (1024 * 1024):.1f} MB"
+    if b >= 1024:
+        return f"{b / 1024:.1f} KB"
+    return f"{b:.0f} B"
+
+
+def _fmt_speed(val: float) -> str:
+    if val >= 1024 * 1024:
+        return f"{val / (1024 * 1024):.1f} MB/s"
+    if val >= 1024:
+        return f"{val / 1024:.1f} KB/s"
+    return f"{val:.0f} B/s"
+
+
+def _fmt_eta(seconds: float) -> str:
+    mins, secs = divmod(max(0, int(seconds)), 60)
+    hrs, mins = divmod(mins, 60)
+    return f"{hrs:02d}:{mins:02d}:{secs:02d}" if hrs > 0 else f"{mins:02d}:{secs:02d}"
+
+
 class RichLiveDownloadDashboard:
     """Live download progress dashboard."""
     def __init__(self, console_inst: Console):
@@ -253,6 +297,163 @@ class RichLiveDownloadDashboard:
         self._posix_orig_termios: Any = None
         self._key_lock = threading.Lock()
         self._pending_scroll_delta = 0
+        self._worker_count = 1
+        self._slots: dict[int, WorkerSlot] = {}
+
+    def set_worker_count(self, count: int) -> None:
+        """Configure dashboard for sequential (1) or multi-slot parallel (2-8) rendering."""
+        with self._lock:
+            n = max(1, min(8, int(count)))
+            self._worker_count = n
+            self._slots = {i: WorkerSlot(worker_id=i) for i in range(1, n + 1)} if n > 1 else {}
+
+    def start_slot(
+        self,
+        worker_id: int,
+        index: int,
+        title: str = "",
+        platform: str = "",
+        mode: str = "VIDEO",
+        quality: str = "best",
+    ) -> None:
+        """Activate a worker slot for an item in parallel download mode."""
+        with self._lock:
+            slot = self._slots.setdefault(worker_id, WorkerSlot(worker_id=worker_id))
+            slot.item_index = index
+            slot.title = title or f"Item {index:02d}"
+            slot.platform = platform
+            slot.mode = mode.upper() if mode else "VIDEO"
+            slot.quality = quality or "best"
+            slot.percent = 0.0
+            slot.speed_bytes = 0.0
+            slot.speed_str = "--.- MB/s"
+            slot.eta_str = "--:--"
+            slot.size_str = "- / -"
+            slot.stage = "download"
+            slot.active = True
+            if 0 <= index - 1 < len(self._queue):
+                self._queue[index - 1]["status"] = "RUN"
+                if title:
+                    self._queue[index - 1]["title"] = title
+        self.refresh()
+
+    def update_slot_progress(self, worker_id: int, d: dict) -> None:
+        """Update a single worker slot from a yt-dlp progress hook dict."""
+        status = d.get("status")
+        with self._lock:
+            slot = self._slots.setdefault(worker_id, WorkerSlot(worker_id=worker_id))
+            if status == "downloading":
+                downloaded = d.get("downloaded_bytes", 0) or 0
+                total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+                spd = float(d.get("speed") or 0.0)
+                if spd > 0:
+                    slot.speed_bytes = spd
+                    slot.speed_str = _fmt_speed(spd)
+                eta = d.get("eta")
+                if eta is not None and eta >= 0:
+                    slot.eta_str = _fmt_eta(float(eta))
+                pct = 0.0
+                if total and total > 0:
+                    pct = (downloaded / total) * 100.0
+                    slot.size_str = f"{_fmt_bytes(downloaded)} / {_fmt_bytes(total)}"
+                elif d.get("_percent_str"):
+                    raw_p = re.sub(r"\x1b\[[0-9;]*[a-zA-Z]", "", str(d["_percent_str"]))
+                    m = re.search(r"([\d.]+)%", raw_p)
+                    if m:
+                        pct = float(m.group(1))
+                    if downloaded > 0:
+                        slot.size_str = f"{_fmt_bytes(downloaded)} / Unknown"
+                slot.percent = max(0.0, min(100.0, pct))
+                slot.stage = "download"
+                vid_title = (d.get("info_dict") or {}).get("title")
+                if vid_title:
+                    slot.title = str(vid_title)
+                    if 0 <= slot.item_index - 1 < len(self._queue):
+                        self._queue[slot.item_index - 1]["title"] = str(vid_title)
+            elif status == "finished":
+                slot.percent = 100.0
+                slot.speed_bytes = 0.0
+                slot.speed_str = "Finished"
+                slot.eta_str = "00:00"
+                slot.stage = "merge"
+        self.refresh()
+
+    def update_slot_postprocessor(self, worker_id: int, d: dict) -> None:
+        """Update worker slot stage during ffmpeg merge or metadata tagging."""
+        pp = str(d.get("postprocessor", ""))
+        if d.get("status") != "started":
+            return
+        with self._lock:
+            slot = self._slots.get(worker_id)
+            if not slot:
+                return
+            if any(k in pp for k in ("Merger", "Fixup", "ExtractAudio", "Remuxer")):
+                slot.stage = "merge"
+                slot.speed_str = "Merging..."
+                slot.percent = 100.0
+            elif any(k in pp for k in ("Metadata", "Thumb", "EmbedSubtitle", "AtomicParsley")):
+                slot.stage = "tag"
+                slot.speed_str = "Tagging..."
+                slot.percent = 100.0
+        self.refresh()
+
+    def finish_slot(self, worker_id: int, index: int, status: str = "DONE", log_msg: str = "") -> None:
+        """Mark a parallel worker's item complete and release the slot."""
+        with self._lock:
+            if 0 <= index - 1 < len(self._queue):
+                self._queue[index - 1]["status"] = status
+            if status == "DONE":
+                self._done_count += 1
+            elif status == "SKIP":
+                self._skip_count += 1
+            elif status == "FAIL":
+                self._fail_count += 1
+            slot = self._slots.get(worker_id)
+            if slot:
+                slot.active = False
+                slot.stage = "idle"
+                slot.speed_bytes = 0.0
+            if log_msg:
+                self.add_log(f"[{status}]", log_msg)
+        self.refresh(force=True)
+
+    def _build_active_slots_panel(self, w: int, h: int, b_box: Any) -> Panel:
+        """Render up to 4 concurrent worker progress cards in parallel mode."""
+        max_cards = 4 if h >= 26 else 3
+        slots = [self._slots[k] for k in sorted(self._slots.keys())][:max_cards]
+        active_cnt = sum(1 for s in self._slots.values() if s.active)
+        total_spd = sum(s.speed_bytes for s in self._slots.values() if s.active)
+        spd_lbl = _fmt_speed(total_spd) if total_spd > 0 else "--.- MB/s"
+
+        grid = Table.grid(expand=True, padding=(0, 0))
+        grid.add_column(ratio=1)
+        bar_w = max(14, min(28, w - 58))
+        title_w = max(18, w - 42)
+        for slot in slots:
+            if not slot.active:
+                grid.add_row(Text(f"[W{slot.worker_id}] Idle - waiting for next item", style=f"dim {A7_MUTED}"))
+                grid.add_row("")
+                continue
+            disp_t = slot.title if len(slot.title) <= title_w else slot.title[:title_w - 3] + "..."
+            top = Text.assemble(
+                (f"[W{slot.worker_id}] ", f"bold {A7_SIGNAL}"),
+                (f"{disp_t}  ", f"bold {A7_TEXT}"),
+                (f"[{slot.mode} {slot.quality} {slot.platform}]  ", f"{A7_BRASS}"),
+                (f"[{slot.stage.capitalize()}]", f"bold {A7_OK}" if slot.stage in ("merge", "tag") else f"dim {A7_MUTED}"),
+            )
+            bar = make_progress_bar(slot.percent, width=bar_w)
+            bot = Text.assemble(
+                ("     ", ""),
+                bar,
+                (f"   {slot.speed_str:<11}", f"bold {A7_TEXT}"),
+                (f" ETA {slot.eta_str:<6}", f"dim {A7_MUTED}"),
+                (f" {slot.size_str}", f"dim {A7_TEXT}"),
+            )
+            grid.add_row(top)
+            grid.add_row(bot)
+
+        title = f"ACTIVE DOWNLOADS  [{active_cnt}/{self._worker_count} workers · Total: {spd_lbl}]"
+        return Panel(grid, title=title, title_align="left", box=b_box, border_style=A7_SIGNAL, padding=(0, 1))
 
     def set_output_dir(self, output_dir: str):
         with self._lock:
@@ -1114,7 +1315,18 @@ class RichLiveDownloadDashboard:
 
         cur = self._current_item_idx
         tot = max(1, self._total_items)
-        batch_pct = ((cur - 1 + (self._percent / 100.0)) / tot) * 100.0 if tot > 0 else 0.0
+        if self._worker_count > 1:
+            completed = self._done_count + self._skip_count + self._fail_count
+            active_frac = sum((s.percent / 100.0) for s in self._slots.values() if s.active)
+            batch_pct = ((completed + active_frac) / tot) * 100.0 if tot > 0 else 0.0
+            cur_disp = min(tot, completed + (1 if active_frac > 0 else 0))
+            if self._batch_start_time > 0 and batch_pct > 1.0:
+                elapsed_b = time.time() - self._batch_start_time
+                rem_b = max(0.0, (elapsed_b / (batch_pct / 100.0)) - elapsed_b)
+                self._batch_eta_str = _fmt_eta(rem_b)
+        else:
+            batch_pct = ((cur - 1 + (self._percent / 100.0)) / tot) * 100.0 if tot > 0 else 0.0
+            cur_disp = cur
         batch_pct = max(0.0, min(100.0, batch_pct))
 
         b_width = max(16, w - 24)
@@ -1122,7 +1334,7 @@ class RichLiveDownloadDashboard:
         batch_table.add_column(ratio=1)
         batch_table.add_row(make_progress_bar(batch_pct, width=b_width))
 
-        batch_title = f"BATCH   {cur} of {tot}   {batch_pct:.0f}%"
+        batch_title = f"BATCH   {cur_disp} of {tot}   {batch_pct:.0f}%"
         if tot > 1 and getattr(self, "_batch_eta_str", "--:--") != "--:--":
             batch_title += f"   [Total ETA: {self._batch_eta_str}]"
 
@@ -1134,6 +1346,11 @@ class RichLiveDownloadDashboard:
             border_style=A7_SIGNAL,
             padding=(0, 1)
         )
+
+        if self._worker_count > 1:
+            mid_grid: Any = self._build_active_slots_panel(w, h, b_box)
+        else:
+            mid_grid = None
 
         c_table = Table.grid(expand=True, padding=(0, 0))
         c_table.add_column(ratio=1)
@@ -1202,8 +1419,9 @@ class RichLiveDownloadDashboard:
             padding=(0, 1)
         )
 
-        mid_grid: Any
-        if not is_narrow:
+        if mid_grid is not None:
+            pass
+        elif not is_narrow:
             q_table = Table.grid(expand=True, padding=(0, 0))
             q_table.add_column(ratio=1)
 

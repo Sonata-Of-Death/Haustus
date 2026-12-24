@@ -451,6 +451,7 @@ def manage_folders_menu(cfg: ConfigManager):
             {"key": "2", "title": "[DEFAULT] Set Default Download Folder", "desc": "Select which folder is used by default", "value": "set_default"},
             {"key": "3", "title": "[REMOVE] Remove Download Folder", "desc": "Remove from registered list", "value": "remove"},
             {"key": "4", "title": f"[ORGANIZE] Organization Mode: [{org_desc}]", "desc": "Flat, By Platform, or By Platform & Creator", "value": "organize"},
+            {"key": "5", "title": f"[TEMPLATE] Filename Template: [{cfg.get_filename_template()}]", "desc": "Customize output naming like [Date] - [Creator] - [Title]", "value": "template"},
             {"key": "0", "title": "[BACK] Return to Settings", "desc": "Go back", "value": "back"},
         ]
         f_title = f"DESTINATION FOLDERS ({len(dirs)} saved, default: {os.path.basename(def_dir) or def_dir})"
@@ -493,6 +494,9 @@ def manage_folders_menu(cfg: ConfigManager):
 
         elif f_pick == "organize":
             _select_organize_mode(cfg)
+
+        elif f_pick == "template":
+            _select_filename_template(cfg)
 
 def manage_clipboard_watcher_menu(cfg: ConfigManager):
     """Submenu for Clipboard Watcher configuration (Phase 2 foundation)."""
@@ -660,23 +664,100 @@ def manage_metadata_menu(cfg: ConfigManager):
             cfg.set_default_embed_metadata(False)
             status_msg = "[OK] Set to: Never embed"
 
+def _select_filename_template(cfg: ConfigManager) -> None:
+    """Interactive selector for custom filename template presets and patterns."""
+    from core.naming import FILENAME_TEMPLATE_PRESETS, preview_template, validate_template
+
+    cur = cfg.get_filename_template()
+    console.print(f"[dim]Current template:[/dim] [bold {A7_SIGNAL}]{cur}[/bold {A7_SIGNAL}]")
+    console.print(f"[dim]Live preview:    [/dim] [bold {A7_OK}]{preview_template(cur)}[/bold {A7_OK}]")
+    opts = []
+    for idx, (_key, (tpl, desc)) in enumerate(FILENAME_TEMPLATE_PRESETS.items(), 1):
+        opts.append({
+            "key": assign_menu_hotkey(idx),
+            "title": tpl,
+            "desc": f"{desc} -> {preview_template(tpl)}",
+            "value": tpl,
+        })
+    opts.append({
+        "key": assign_menu_hotkey(len(opts) + 1),
+        "title": "[CUSTOM] Enter Custom Template",
+        "desc": "Tokens: [Title] [Creator] [Date] [Platform] [ID] [Index] [Quality]",
+        "value": "custom",
+    })
+    opts.append({"key": "0", "title": "[BACK] Cancel", "desc": "Keep current template", "value": "cancel"})
+    pick = interactive_select("FILENAME TEMPLATE", opts, default_index=0, border_style=A7_SIGNAL, breadcrumb="Settings  >  Folders  >  Template")
+    if pick in ("cancel", "0", None):
+        return
+    chosen = pick
+    if pick == "custom":
+        raw = ask_input("[bold cyan]Enter filename template (e.g. [Date] - [Creator] - [Title])[/bold cyan]", default=cur)
+        if not raw:
+            return
+        chosen = raw.strip()
+    ok, msgs = validate_template(chosen)
+    if not ok:
+        console.print(f"[bold red][-] Invalid template: {'; '.join(msgs)}[/bold red]")
+        pause_prompt("Press [Enter] to continue...")
+        return
+    cfg.set_filename_template(chosen)
+    console.print(f"[bold {A7_OK}][OK] Template saved: {chosen}[/bold {A7_OK}]")
+    console.print(f"[dim]Preview: {preview_template(chosen)}[/dim]")
+    for w in msgs:
+        console.print(f"[yellow][WARN] {w}[/yellow]")
+    time.sleep(0.8)
+
+
+def _select_default_workers(cfg: ConfigManager) -> None:
+    """Interactive selector for default concurrent download worker count (1-8)."""
+    cur = cfg.get_default_workers()
+    opts: list[dict] = [
+        {"key": "1", "title": "1 Worker [Default - Safest]", "desc": "Sequential downloads, minimal rate-limit risk", "value": 1},
+        {"key": "2", "title": "2 Workers", "desc": "Light concurrency (good for most platforms)", "value": 2},
+        {"key": "3", "title": "3 Workers [Balanced]", "desc": "Recommended parallel throughput with multi-slot dashboard", "value": 3},
+        {"key": "4", "title": "4 Workers [Fast]", "desc": "High parallel throughput (uses per-domain rate limiter)", "value": 4},
+        {"key": "5", "title": "Custom (1-8)", "desc": "Enter exact worker count between 1 and 8", "value": "custom"},
+        {"key": "0", "title": "[BACK] Cancel", "desc": f"Keep current ({cur})", "value": "cancel"},
+    ]
+    pick = interactive_select(
+        f"CONCURRENT WORKERS [Current: {cur}]",
+        opts,
+        default_index=max(0, min(3, cur - 1)),
+        border_style=A7_SIGNAL,
+        breadcrumb="Settings  >  Speed  >  Workers",
+    )
+    if pick in ("cancel", "0", None):
+        return
+    if pick == "custom":
+        raw = ask_input("[bold cyan]Enter worker count (1-8)[/bold cyan]", default=str(cur))
+        if not raw or not raw.strip().isdigit():
+            return
+        cfg.set_default_workers(int(raw.strip()))
+    else:
+        cfg.set_default_workers(int(pick))
+    console.print(f"[bold {A7_OK}][OK] Default workers set to: {cfg.get_default_workers()}[/bold {A7_OK}]")
+    time.sleep(0.5)
+
+
 def manage_speed_limiter_menu(cfg: ConfigManager):
-    """Submenu for Bandwidth & Download Speed Limiter configuration."""
+    """Submenu for Bandwidth & Download Speed Limiter and Worker Concurrency."""
     status_msg = ""
     while True:
         clear_terminal()
         cur_spd = cfg.get_default_speed_limit() or "Unlimited"
+        cur_w = cfg.get_default_workers()
         spd_opts = [
             {"key": "1", "title": "Unlimited [Default]", "desc": "Maximum bandwidth speed (no throttle)", "value": "unlimited"},
             {"key": "2", "title": "2 MB/s", "desc": "Throttle download speed to 2 Megabytes / second", "value": "2M"},
             {"key": "3", "title": "5 MB/s", "desc": "Throttle download speed to 5 Megabytes / second", "value": "5M"},
             {"key": "4", "title": "10 MB/s", "desc": "Throttle download speed to 10 Megabytes / second", "value": "10M"},
             {"key": "5", "title": "Custom Limit", "desc": "Specify custom rate limit (e.g. 500K, 3M, 15M)", "value": "custom"},
+            {"key": "6", "title": f"Concurrent Workers: [{cur_w}]", "desc": "Parallel video downloads (1-8; default 1)", "value": "workers"},
             {"key": "0", "title": "[BACK] Return to Settings Menu", "desc": "Save and return", "value": "back"},
         ]
-        bc = f"Settings  >  Speed Limiter{f'  ({status_msg})' if status_msg else ''}"
+        bc = f"Settings  >  Speed & Workers{f'  ({status_msg})' if status_msg else ''}"
         pick = interactive_select(
-            f"BANDWIDTH SPEED LIMITER [Current: {cur_spd}]",
+            f"SPEED LIMITER & WORKERS [Limit: {cur_spd} | Workers: {cur_w}]",
             spd_opts,
             default_index=0,
             border_style=A7_SIGNAL,
@@ -691,6 +772,9 @@ def manage_speed_limiter_menu(cfg: ConfigManager):
         elif pick in ("2M", "5M", "10M"):
             cfg.set_default_speed_limit(pick)
             status_msg = f"[OK] Speed limit: {pick}/s"
+        elif pick == "workers":
+            _select_default_workers(cfg)
+            status_msg = f"[OK] Workers: {cfg.get_default_workers()}"
         elif pick == "custom":
             val = ask_input("[bold green]Enter custom speed limit (e.g. 500K, 2M, 8M)[/bold green]")
             if val and val.strip():

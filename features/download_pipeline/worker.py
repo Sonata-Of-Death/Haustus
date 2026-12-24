@@ -5,24 +5,30 @@ from typing import Any, Callable
 
 import yt_dlp
 
-from core.archive import resolve_organized_dir
 from core.instances import config_mgr
+from core.naming import compile_ydl_outtmpl
 from core.urls import is_youtube_url
 from core.ytdl_format import apply_resilient_ytdl_defaults, get_sponsorblock_postprocessors, get_ydl_format
 from ui.quality import parse_time_range
 from ui.theme import FFMPEG_EXE, console
 
 
-def resolve_ydl_outtmpl(abs_output_dir: str, platform: str | None, organize_mode: str) -> str:
-    """Build yt-dlp outtmpl honoring the active organize_mode."""
-    plat_key = "Media" if (not platform or platform == "generic") else platform
-    if organize_mode == "by_platform":
-        plat_dir = resolve_organized_dir(abs_output_dir, plat_key, mode="by_platform")
-        return os.path.join(plat_dir, "%(title)s [%(id)s].%(ext)s")
-    if organize_mode == "by_platform_and_creator":
-        plat_dir = resolve_organized_dir(abs_output_dir, plat_key, mode="by_platform")
-        return os.path.join(plat_dir, "%(uploader,channel,creator|Unknown).60B", "%(title)s [%(id)s].%(ext)s")
-    return os.path.join(abs_output_dir, "%(title)s [%(id)s].%(ext)s")
+def resolve_ydl_outtmpl(
+    abs_output_dir: str,
+    platform: str | None,
+    organize_mode: str,
+    filename_template: str | None = None,
+    quality_hint: str | None = None,
+) -> str:
+    """Build yt-dlp outtmpl honoring the active organize_mode and custom filename template."""
+    tpl = filename_template if filename_template is not None else config_mgr.get_filename_template()
+    return compile_ydl_outtmpl(
+        template=tpl,
+        abs_output_dir=abs_output_dir,
+        platform=platform,
+        organize_mode=organize_mode,
+        quality_hint=quality_hint,
+    )
 
 
 def build_ydl_options(
@@ -48,6 +54,7 @@ def build_ydl_options(
     postprocessor_hook: Callable[[dict], None],
     finished_collector: Callable[[dict], None],
     verbose: bool = True,
+    filename_template: str | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     """Build yt-dlp options dictionary and return (ydl_opts, filtered_urls)."""
     audio_lang = config_mgr.get_preferred_audio_lang()
@@ -64,6 +71,7 @@ def build_ydl_options(
         if verbose:
             console.print(f"[dim][SPONSORBLOCK] Mode active: {sb_mode}[/dim]")
 
+    active_tpl = filename_template if filename_template is not None else config_mgr.get_filename_template()
     has_any_yt = any(is_youtube_url(u) for u in cleaned_urls)
     ydl_opts: dict[str, Any] = {
         "format": fmt_str,
@@ -72,7 +80,13 @@ def build_ydl_options(
         "quiet": True,
         "no_warnings": True,
         "noprogress": True,
-        "outtmpl": resolve_ydl_outtmpl(abs_output_dir, initial_plat, organize_mode),
+        "outtmpl": resolve_ydl_outtmpl(
+            abs_output_dir,
+            initial_plat,
+            organize_mode,
+            filename_template=active_tpl,
+            quality_hint=audio_quality if mode == "audio" else video_quality,
+        ),
         "paths": {"temp": abs_output_dir},
         "http_headers": {
             "User-Agent": (
@@ -86,6 +100,7 @@ def build_ydl_options(
         "_audio_lang": audio_lang,
         "_sponsorblock_pps": sb_pps,
         "_organize_mode": organize_mode,
+        "_filename_template": active_tpl,
     }
     if has_any_yt:
         ydl_opts["remote_components"] = ["ejs:github"]
