@@ -14,7 +14,7 @@ from rich import box
 from rich.table import Table
 
 from core.config import ConfigManager
-from core.constants import HEADERS, PLATFORMS_REGISTRY
+from core.constants import HEADERS, PLATFORMS_REGISTRY, assign_menu_hotkey
 from core.instances import config_mgr
 from core.ui_bridge import ask_text, clear_screen, emit, select_option
 
@@ -1739,12 +1739,12 @@ def resolve_cookie_file(platform: str, force_prompt: bool = False, required: boo
         opts = []
         for i, p in enumerate(valid_profiles, 1):
             opts.append({
-                "key": str(i),
+                "key": assign_menu_hotkey(i),
                 "title": f"Profile: {p['name']}",
                 "desc": "[Default Profile]" if p["name"] == default_name else "[Active Profile]",
                 "value": p["file"]
             })
-        opts.append({"key": str(len(opts) + 1), "title": "[ADD] Add New Profile", "desc": "Paste session token directly", "value": "add"})
+        opts.append({"key": assign_menu_hotkey(len(opts) + 1), "title": "[ADD] Add New Profile", "desc": "Paste session token directly", "value": "add"})
         opts.append({"key": "0", "title": "[CANCEL] Cancel / Continue Without", "desc": "Proceed without cookies", "value": "cancel"})
         sel = select_option(f"SELECT {platform.upper()} COOKIE PROFILE", opts, default_index=0, border_style="yellow", default_value="cancel")
         if sel not in ("cancel", "add", None):

@@ -45,7 +45,7 @@ from core.cookies import (
 from core.doctor import run_diagnostics
 from core.engine import HighThroughputEngine
 from core.logging_utils import configure_logging, get_logger
-from core.updater import get_available_update, start_background_update_check
+from core.updater import start_background_update_check
 from features.audio_mode import (
     run_audio_mode_menu,
 )
@@ -208,7 +208,6 @@ def interactive_menu():
     while True:
         clear_terminal()
         reset_breadcrumb("Main Menu")
-        banner = render_banner()
 
         main_items = [
             MenuItem("1", "Single Media / Audio", "Download single video, reel, post, track from 11 platforms or 1000+ sites", group="DOWNLOAD", value="1"),
@@ -271,14 +270,6 @@ def interactive_menu():
 
             det.add_row("")
             det.add_row(Text(f"  Hotkeys      Press [{item.key}] to trigger instantly", style=f"{A7_SIGNAL}"))
-            upd = get_available_update()
-            if upd:
-                det.add_row(
-                    Text(
-                        f"  [UPDATE] v{upd['latest']} available (current: v{upd['current']}) — run: {upd['command']}",
-                        style=f"dim {A7_BRASS}",
-                    )
-                )
 
             return Panel(det, title="DETAILS", title_align="left", box=BOX_STYLES["normal"], border_style=A7_SIGNAL)
 
@@ -289,7 +280,7 @@ def interactive_menu():
             default_index=0,
             details_generator=_main_details,
             footer_keys="[Up/Down] Move [Enter] Open [1-9/A-C] Jump [H/?] Help [Esc] Back [Q] Quit",
-            banner=banner,
+            banner=render_banner,
         )
 
         if choice in ("0", "exit"):

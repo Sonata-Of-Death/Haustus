@@ -4,6 +4,7 @@ import re
 import select
 import subprocess
 import sys
+import textwrap
 import threading
 import time
 from typing import Any
@@ -57,9 +58,19 @@ class SkipItemRequested(Exception):
     pass
 
 class YtdlQuietLogger:
-    """Quiet logger for yt-dlp."""
+    """Quiet logger for yt-dlp that captures the latest error message."""
     def __init__(self, dashboard=None):
         self.dashboard = dashboard
+        self.last_error = ""
+        self._lock = threading.Lock()
+
+    def reset_error(self) -> None:
+        with self._lock:
+            self.last_error = ""
+
+    def get_last_error(self) -> str:
+        with self._lock:
+            return self.last_error
 
     def debug(self, msg: str):
         pass
@@ -88,8 +99,44 @@ class YtdlQuietLogger:
         clean = msg.strip()
         if "JSONDecodeError" in clean or "Failed to parse JSON" in clean:
             return
+        with self._lock:
+            self.last_error = clean
         if self.dashboard and clean:
             self.dashboard.add_log("[FAIL]", clean)
+
+
+class _StderrLogCapture:
+    """Redirect stray stderr lines into the dashboard log buffer while active."""
+
+    def __init__(self, dashboard: Any, orig_stderr: Any):
+        self._dashboard = dashboard
+        self._orig = orig_stderr
+        self._buf = ""
+
+    def write(self, data: str) -> int:
+        if not data:
+            return 0
+        self._buf += str(data)
+        while "\n" in self._buf:
+            line, self._buf = self._buf.split("\n", 1)
+            clean = re.sub(r"\x1b\[[0-9;]*[a-zA-Z]", "", line).strip()
+            if clean:
+                tag = _classify_log_tag(clean)
+                self._dashboard.add_log(tag, clean)
+        return len(data)
+
+    def flush(self) -> None:
+        if self._buf.strip():
+            clean = re.sub(r"\x1b\[[0-9;]*[a-zA-Z]", "", self._buf).strip()
+            if clean:
+                self._dashboard.add_log(_classify_log_tag(clean), clean)
+            self._buf = ""
+
+    def isatty(self) -> bool:
+        return False
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._orig, name)
 
 def _read_posix_char_nonblocking() -> str | None:
     """Read a single key or normalized arrow/page scancode on POSIX without blocking."""
@@ -185,10 +232,14 @@ class RichLiveDownloadDashboard:
         self._stage = "download"
         self._logs = []
         self._log_offset = 0
+        self._log_overlay_open = False
+        self._overlay_offset = 0
         self._last_lines = 0
         self._last_size = (0, 0)
         self._last_render_time = 0.0
         self._orig_print = None
+        self._orig_stderr = None
+        self._alt_screen = False
         self._in_capture = False
         self._output_dir = None
         self._paused = False
@@ -201,6 +252,7 @@ class RichLiveDownloadDashboard:
         self._bg_thread: threading.Thread | None = None
         self._posix_orig_termios: Any = None
         self._key_lock = threading.Lock()
+        self._pending_scroll_delta = 0
 
     def set_output_dir(self, output_dir: str):
         with self._lock:
@@ -232,6 +284,25 @@ class RichLiveDownloadDashboard:
         with self._lock:
             self._skip_current = True
 
+    def _compute_layout_budget(self, height: int) -> tuple[int, int]:
+        """Return (queue_rows, log_rows) guaranteeing total frame height fits inside terminal."""
+        # Fixed chrome: head(3) + batch(3) + footer(3) + panel borders(4) = 13 rows.
+        # Current panel body needs at least 6 rows (title, info, bar, metrics, size, stage).
+        usable = max(6, height - 13)
+        if height >= 32:
+            log_rows = 6
+            queue_rows = min(8, max(5, usable - log_rows - 2))
+        elif height >= 28:
+            log_rows = 5
+            queue_rows = min(7, max(4, usable - log_rows - 2))
+        elif height >= 24:
+            log_rows = 4
+            queue_rows = min(6, max(4, usable - log_rows - 2))
+        else:
+            log_rows = 2 if height <= 22 else 3
+            queue_rows = 4
+        return queue_rows, log_rows
+
     def _log_view_size(self, height: int | None = None) -> int:
         """Compute number of visible log lines suited to current terminal height."""
         h = height if height is not None else self.console.height
@@ -241,17 +312,32 @@ class RichLiveDownloadDashboard:
             return 4
         return 3
 
-    def scroll_logs(self, delta: int) -> None:
-        """Scroll log viewport up (positive delta) or down (negative delta)."""
+    def toggle_log_overlay(self) -> None:
+        """Toggle the non-blocking full-screen live log overlay."""
         with self._lock:
-            view_sz = self._log_view_size()
-            max_offset = max(0, len(self._logs) - view_sz)
-            self._log_offset = max(0, min(max_offset, self._log_offset + delta))
+            self._log_overlay_open = not self._log_overlay_open
+            if self._log_overlay_open:
+                self._overlay_offset = 0
+
+    def scroll_logs(self, delta: int) -> None:
+        """Scroll active log viewport up (positive delta) or down (negative delta)."""
+        with self._lock:
+            if self._log_overlay_open:
+                page = max(5, self.console.height - 9)
+                max_off = max(0, len(self._logs) - page)
+                self._overlay_offset = max(0, min(max_off, self._overlay_offset + delta))
+            else:
+                view_sz = self._log_view_size()
+                max_offset = max(0, len(self._logs) - view_sz)
+                self._log_offset = max(0, min(max_offset, self._log_offset + delta))
 
     def scroll_logs_to_end(self) -> None:
         """Jump log viewport back to live auto-follow at the latest entry."""
         with self._lock:
-            self._log_offset = 0
+            if self._log_overlay_open:
+                self._overlay_offset = 0
+            else:
+                self._log_offset = 0
 
     def _get_visible_logs(self, view_size: int) -> tuple[list[tuple[str, str]], int, int]:
         """Return visible log slice and 1-based start/end indices."""
@@ -264,35 +350,51 @@ class RichLiveDownloadDashboard:
         start_idx = max(0, end_idx - view_size)
         return self._logs[start_idx:end_idx], start_idx + 1, end_idx
 
+    def _scroll_delta_for_scancode(self, ch2: str) -> int | None:
+        """Translate extended navigation scancode to a scroll delta (None if unhandled)."""
+        page = max(5, self.console.height - 9) if self._log_overlay_open else self._log_view_size()
+        if ch2 == "H":  # Up
+            return 1
+        if ch2 == "P":  # Down
+            return -1
+        if ch2 == "I":  # PageUp
+            return page
+        if ch2 == "Q":  # PageDown
+            return -page
+        if ch2 == "G":  # Home
+            return len(self._logs)
+        if ch2 == "O":  # End
+            self.scroll_logs_to_end()
+            return 0
+        return None
+
     def _handle_scroll_scancode(self, ch2: str) -> bool:
         """Handle Windows extended navigation scancodes for live log scrolling."""
-        if ch2 == "H":  # Up
-            self.scroll_logs(1)
-        elif ch2 == "P":  # Down
-            self.scroll_logs(-1)
-        elif ch2 == "I":  # PageUp
-            self.scroll_logs(self._log_view_size())
-        elif ch2 == "Q":  # PageDown
-            self.scroll_logs(-self._log_view_size())
-        elif ch2 == "G":  # Home
-            self.scroll_logs(len(self._logs))
-        elif ch2 == "O":  # End
-            self.scroll_logs_to_end()
-        else:
+        delta = self._scroll_delta_for_scancode(ch2)
+        if delta is None:
             return False
+        if delta != 0:
+            self.scroll_logs(delta)
         self.refresh(force=True)
         return True
 
     def _handle_scroll_char(self, low: str) -> bool:
         """Handle single-key log scroll shortcuts."""
         if low in ("k", "["):
-            self.scroll_logs(1)
-        elif low in ("j", "]"):
-            self.scroll_logs(-1)
-        else:
-            return False
-        self.refresh(force=True)
-        return True
+            self._pending_scroll_delta += 1
+            return True
+        if low in ("j", "]"):
+            self._pending_scroll_delta -= 1
+            return True
+        return False
+
+    def _flush_pending_scroll(self) -> None:
+        """Apply accumulated scroll deltas with a single redraw."""
+        delta = self._pending_scroll_delta
+        self._pending_scroll_delta = 0
+        if delta != 0:
+            self.scroll_logs(delta)
+            self.refresh(force=True)
 
     def _trigger_skip(self, raise_exc: bool = True) -> None:
         """Mark active item skipped and optionally raise SkipItemRequested on main thread."""
@@ -324,9 +426,20 @@ class RichLiveDownloadDashboard:
             "\x1b[6~": "Q",
             "\x1b[H": "G",
             "\x1b[F": "O",
+            "\x1bOA": "H",
+            "\x1bOB": "P",
         }
         if token in posix_scancodes:
-            self._handle_scroll_scancode(posix_scancodes[token])
+            delta = self._scroll_delta_for_scancode(posix_scancodes[token])
+            if delta is not None:
+                if delta == 0:
+                    self.refresh(force=True)
+                else:
+                    self._pending_scroll_delta += delta
+            return None
+        if token == "\x1b" and self._log_overlay_open:
+            self.toggle_log_overlay()
+            self.refresh(force=True)
             return None
         if token == "\x03":
             self._paused = False
@@ -335,6 +448,10 @@ class RichLiveDownloadDashboard:
             return None
         low = normalize_hotkey_char(token).lower()
         if self._handle_scroll_char(low):
+            return None
+        if low == "l":
+            self.toggle_log_overlay()
+            self.refresh(force=True)
             return None
         if low == "s":
             self._trigger_skip(raise_exc=raise_on_skip)
@@ -347,24 +464,56 @@ class RichLiveDownloadDashboard:
             return "p"
         return low
 
+    def _read_win_vt_sequence(self, msvcrt_mod: Any) -> str:
+        """Consume an ANSI VT escape sequence starting with ESC on Windows Terminal."""
+        seq = "\x1b"
+        if not msvcrt_mod.kbhit():
+            return seq
+        nxt = msvcrt_mod.getwch()
+        seq += nxt
+        if nxt in ("[", "O") and msvcrt_mod.kbhit():
+            code = msvcrt_mod.getwch()
+            seq += code
+            if code in ("5", "6") and msvcrt_mod.kbhit():
+                seq += msvcrt_mod.getwch()
+        return seq
+
     def _poll_windows_keys(self, raise_on_skip: bool = True) -> None:
-        """Drain pending Windows msvcrt key events."""
+        """Drain pending Windows msvcrt key events with batched scrolling.
+
+        Always reads the second byte unconditionally after a 0x00/0xe0 prefix
+        so Down Arrow (0xe0 + 'P') can never split into standalone [P] Pause.
+        """
         import msvcrt
+        self._pending_scroll_delta = 0
         while msvcrt.kbhit():
             ch = msvcrt.getwch()
             if ch in ("\x00", "\xe0"):
-                if msvcrt.kbhit():
-                    self._handle_scroll_scancode(msvcrt.getwch())
+                # Unconditional read prevents prefix/payload split into 'P' (Pause) or 'S' (Skip).
+                scancode = msvcrt.getwch()
+                delta = self._scroll_delta_for_scancode(scancode)
+                if delta is not None:
+                    if delta == 0:
+                        self.refresh(force=True)
+                    else:
+                        self._pending_scroll_delta += delta
+                continue
+            if ch == "\x1b":
+                vt_seq = self._read_win_vt_sequence(msvcrt)
+                self._dispatch_key_token(vt_seq, raise_on_skip=raise_on_skip)
                 continue
             self._dispatch_key_token(ch, raise_on_skip=raise_on_skip)
+        self._flush_pending_scroll()
 
     def _poll_posix_keys(self, raise_on_skip: bool = True) -> None:
         """Drain pending POSIX stdin key events without blocking."""
+        self._pending_scroll_delta = 0
         while True:
             tok = _read_posix_char_nonblocking()
             if tok is None:
                 break
             self._dispatch_key_token(tok, raise_on_skip=raise_on_skip)
+        self._flush_pending_scroll()
 
     def _poll_bg_keys(self) -> None:
         """Thread-safe non-blocking key poll used by both main hook and background heartbeat."""
@@ -393,9 +542,11 @@ class RichLiveDownloadDashboard:
     def _wait_while_paused(self) -> None:
         """Hold main download thread while paused while keeping UI keys responsive."""
         while self._paused and self._running:
-            time.sleep(0.1)
+            time.sleep(0.08)
             if self._skip_current:
                 self._trigger_skip(raise_exc=True)
+            if self._bg_thread is not None and self._bg_thread.is_alive():
+                continue
             if not sys.stdin.isatty():
                 continue
             with self._key_lock:
@@ -405,11 +556,11 @@ class RichLiveDownloadDashboard:
                     self._poll_posix_keys(raise_on_skip=True)
 
     def poll_live_keys(self):
-        """Non-blocking hotkey handler for [P] Pause, [S] Skip, [O] Open, [Up/Down] Scroll."""
+        """Check skip/pause state; poll stdin directly only if background reader is inactive."""
         if self._skip_current:
             self._trigger_skip(raise_exc=True)
 
-        if sys.stdin.isatty():
+        if self._bg_thread is None and sys.stdin.isatty():
             with self._key_lock:
                 if os.name == "nt":
                     self._poll_windows_keys(raise_on_skip=True)
@@ -521,10 +672,22 @@ class RichLiveDownloadDashboard:
         with self._lock:
             self._running = True
             self._log_offset = 0
+            self._log_overlay_open = False
+            self._overlay_offset = 0
             if not self._batch_start_time:
                 self._batch_start_time = time.time()
             if sys.stdout.isatty() and self._orig_print is None:
                 self._orig_print = self.console.print
+                if not self._alt_screen:
+                    try:
+                        sys.stdout.write("\033[?1049h\033[?25l\033[2J\033[H")
+                        sys.stdout.flush()
+                        self._alt_screen = True
+                    except Exception:
+                        self._alt_screen = False
+                if self._orig_stderr is None:
+                    self._orig_stderr = sys.stderr
+                    sys.stderr = _StderrLogCapture(self, self._orig_stderr)  # type: ignore[assignment]
                 def _intercept_print(*args, **kwargs):
                     if self._in_capture or not self._running:
                         if self._orig_print is not None:
@@ -572,15 +735,32 @@ class RichLiveDownloadDashboard:
             self._bg_stop_event.set()
             self._paused = False
             self._skip_current = False
+            self._log_overlay_open = False
             bg_thread = self._bg_thread
             self._bg_thread = None
             posix_orig = self._posix_orig_termios
             self._posix_orig_termios = None
             set_last_session_logs(self._logs)
+            if self._orig_stderr is not None:
+                try:
+                    sys.stderr.flush()
+                except Exception:
+                    pass
+                sys.stderr = self._orig_stderr
+                self._orig_stderr = None
             if self._orig_print is not None:
                 self.console.print = self._orig_print
                 self._orig_print = None
-            if self._last_lines > 0 and sys.stdout.isatty():
+            if self._alt_screen and sys.stdout.isatty():
+                try:
+                    sys.stdout.write("\033[?1049l\033[?25h")
+                    sys.stdout.flush()
+                except Exception:
+                    pass
+                self._alt_screen = False
+                self._last_lines = 0
+                self._last_size = (0, 0)
+            elif self._last_lines > 0 and sys.stdout.isatty():
                 up = max(0, min(self._last_lines - 1, max(0, self.console.height - 1)))
                 erase_seq = f"\033[{up}F\r\033[0J" if up > 0 else "\r\033[0J"
                 sys.stdout.write(erase_seq)
@@ -813,7 +993,10 @@ class RichLiveDownloadDashboard:
             rendered_text = cap.get().rstrip("\n")
             lines = (rendered_text.count("\n") + 1) if rendered_text else 0
 
-            if self._last_lines > 0 and cur_size != self._last_size:
+            if self._alt_screen:
+                prefix = "\033[2J\033[H" if cur_size != self._last_size else "\033[H"
+                out_buf = f"\033[?2026h{prefix}{rendered_text}\033[J\033[?2026l"
+            elif self._last_lines > 0 and cur_size != self._last_size:
                 out_buf = "\033[2J\033[H" + rendered_text
             elif self._last_lines > 0:
                 up = max(0, min(self._last_lines - 1, max(0, cur_size[1] - 1)))
@@ -827,12 +1010,81 @@ class RichLiveDownloadDashboard:
             self._last_size = cur_size
             self._last_render_time = now
 
+    def _build_full_log_overlay(self, w: int, h: int, p_head: Panel, b_box: Any):
+        """Render non-blocking full-screen wrapped log viewer while downloads keep running."""
+        cur = self._current_item_idx
+        tot = max(1, self._total_items)
+        batch_pct = max(0.0, min(100.0, ((cur - 1 + (self._percent / 100.0)) / tot) * 100.0))
+        compact_status = Text.assemble(
+            (f"BATCH {cur}/{tot} ({batch_pct:.0f}%)  ", f"bold {A7_SIGNAL}"),
+            (f"Item: {self._percent:.0f}%  ", f"bold {A7_TEXT}"),
+            (f"{self._speed_str}  ", f"{A7_BRASS}"),
+            (f"ETA {self._eta_str}", f"dim {A7_MUTED}"),
+        )
+        p_mini = Panel(compact_status, box=b_box, border_style=A7_HAIRLINE, padding=(0, 1))
+
+        # Wrap every log entry to full width (no truncation!).
+        msg_width = max(24, w - 18)
+        wrapped_rows: list[tuple[str, str, bool]] = []
+        for idx, (tag, msg) in enumerate(self._logs, 1):
+            parts = textwrap.wrap(str(msg), width=msg_width) or [""]
+            for line_i, part in enumerate(parts):
+                lbl = f"{idx:>3} {tag:<6}" if line_i == 0 else " " * 10
+                wrapped_rows.append((lbl, part, line_i == 0))
+
+        body_rows = max(4, h - 11)
+        total_rows = len(wrapped_rows)
+        max_off = max(0, total_rows - body_rows)
+        self._overlay_offset = max(0, min(max_off, self._overlay_offset))
+        end_r = total_rows - self._overlay_offset
+        start_r = max(0, end_r - body_rows)
+        slice_rows = wrapped_rows[start_r:end_r]
+
+        log_grid = Table.grid(expand=True, padding=(0, 0))
+        log_grid.add_column(ratio=1)
+        if not slice_rows:
+            log_grid.add_row(Text("No log entries recorded yet.", style=f"dim {A7_MUTED}"))
+        else:
+            for lbl, part, is_head in slice_rows:
+                row_t = Text()
+                if is_head:
+                    t_style = f"bold {A7_OK}" if ("OK" in lbl or "DONE" in lbl) else (
+                        f"bold {A7_DANGER}" if "FAIL" in lbl else (
+                            f"bold {A7_SIGNAL}" if "WARN" in lbl else f"bold {A7_BRASS}"
+                        )
+                    )
+                    row_t.append(f"{lbl} ", style=t_style)
+                else:
+                    row_t.append(f"{lbl} ", style=f"dim {A7_MUTED}")
+                row_t.append(part, style=f"{A7_TEXT}")
+                log_grid.add_row(row_t)
+        for _ in range(body_rows - len(slice_rows)):
+            log_grid.add_row("")
+
+        mode_lbl = "LIVE" if self._overlay_offset == 0 else "SCROLLED"
+        title = f"LIVE LOGS (FULL VIEW)  [{len(self._logs)} entries · {mode_lbl} · Downloading continues]"
+        p_full = Panel(log_grid, title=title, title_align="left", box=b_box, border_style=A7_SIGNAL, padding=(0, 1))
+        p_foot = Panel(
+            Text("[Up/Down] Scroll  [PgUp/PgDn] Page  [Home/End] Jump  [L/Esc] Return to Dashboard", style=f"dim {A7_MUTED}"),
+            box=b_box,
+            border_style=A7_HAIRLINE,
+            padding=(0, 1),
+        )
+        screen = Table.grid(expand=True)
+        screen.add_column(ratio=1)
+        screen.add_row(p_head)
+        screen.add_row(p_mini)
+        screen.add_row(p_full)
+        screen.add_row(p_foot)
+        return screen
+
     def _build_screen(self):
         w = self.console.width
         h = self.console.height
         is_narrow = (w < 76)
         is_short = (h < 25)
         b_box = BOX_STYLES["normal"]
+        queue_budget, log_budget = self._compute_layout_budget(h)
 
         head_table = Table.grid(expand=True)
         head_table.add_column(justify="left", ratio=1)
@@ -856,6 +1108,9 @@ class RichLiveDownloadDashboard:
         )
         head_table.add_row(crumb, chips)
         p_head = Panel(head_table, box=b_box, border_style=A7_SIGNAL, padding=(0, 1))
+
+        if self._log_overlay_open:
+            return self._build_full_log_overlay(w, h, p_head, b_box)
 
         cur = self._current_item_idx
         tot = max(1, self._total_items)
@@ -926,7 +1181,7 @@ class RichLiveDownloadDashboard:
         x_mg = "x" if stg in ("merge", "tag", "done") else " "
         x_tg = "x" if stg in ("tag", "done") else " "
 
-        merge_sep = " Merge  " if (is_short and w >= 86) else " Merge\n       "
+        merge_sep = " Merge  " if (is_short and w >= 55) else " Merge\n       "
         stage_t = Text.assemble(
             ("Stage  ", f"dim {A7_MUTED}"),
             (f"[{x_dl}]", f"bold {A7_OK}" if x_dl == "x" else f"dim {A7_MUTED}"),
@@ -951,7 +1206,7 @@ class RichLiveDownloadDashboard:
             q_table = Table.grid(expand=True, padding=(0, 0))
             q_table.add_column(ratio=1)
 
-            visible_count = 8 if not is_short else max(4, min(8, h - 18))
+            visible_count = queue_budget
             q_len = len(self._queue)
             cur_q_idx = max(0, min(q_len - 1, cur - 1)) if q_len > 0 else 0
             start_q = max(0, min(cur_q_idx - 3, q_len - visible_count))
@@ -1005,7 +1260,7 @@ class RichLiveDownloadDashboard:
         else:
             mid_grid = p_current
 
-        log_view_sz = self._log_view_size(h)
+        log_view_sz = log_budget
         log_table = Table.grid(expand=True, padding=(0, 0))
         log_table.add_column(ratio=1)
         total_logs = len(self._logs)
@@ -1016,9 +1271,9 @@ class RichLiveDownloadDashboard:
             disp_logs, s_idx, e_idx = self._get_visible_logs(log_view_sz)
             if total_logs > log_view_sz:
                 mode_lbl = "LIVE" if self._log_offset == 0 else "SCROLLED · End: Latest"
-                log_title = f"LOG  [{s_idx}-{e_idx}/{total_logs} · {mode_lbl}]"
+                log_title = f"LOG  [{s_idx}-{e_idx}/{total_logs} · {mode_lbl} · L: Full]"
             else:
-                log_title = f"LOG  [{total_logs}]"
+                log_title = f"LOG  [{total_logs} · L: Full]"
 
         while len(disp_logs) < log_view_sz:
             disp_logs.insert(0, ("", ""))
@@ -1045,9 +1300,9 @@ class RichLiveDownloadDashboard:
         )
 
         foot_txt = (
-            "[P] Pause  [S] Skip  [O] Open  [Up/Down] Scroll Log  [Ctrl+C] Stop after current item"
-            if w >= 90
-            else "[P] Pause [S] Skip [O] Open [Up/Down] Log [Ctrl+C] Stop after current item"
+            "[P] Pause  [S] Skip  [O] Open  [L] Log  [Up/Down] Scroll  [Ctrl+C] Stop after current item"
+            if w >= 98
+            else "[P] Pause [S] Skip [O] Open [L] Log [Up/Down] Scroll [Ctrl+C] Stop"
         )
         p_foot = Panel(
             Text(foot_txt, style=f"dim {A7_MUTED}"),

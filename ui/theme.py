@@ -216,6 +216,8 @@ def render_screen(
     return screen_grid
 
 def render_banner() -> Panel:
+    from core.updater import get_available_update
+
     status_parts = []
     if FFMPEG_EXE:
         status_parts.append(f"[bold {A7_OK}]FFMPEG [OK][/bold {A7_OK}]")
@@ -235,11 +237,22 @@ def render_banner() -> Panel:
     else:
         status_parts.append(f"[dim {A7_BRASS}]SESSION [PUBLIC] (No cookies loaded)[/dim {A7_BRASS}]")
 
+    update_line = ""
+    upd = get_available_update()
+    if upd:
+        update_line = (
+            f"\n[bold {A7_SIGNAL}][UPDATE][/bold {A7_SIGNAL}] "
+            f"[bold {A7_TEXT}]v{upd['latest']} available[/bold {A7_TEXT}] "
+            f"[dim {A7_MUTED}](current: v{upd['current']})[/dim {A7_MUTED}]  "
+            f"[bold {A7_BRASS}]{upd['command']}[/bold {A7_BRASS}]"
+        )
+
     banner_content = (
         f"[bold {A7_SIGNAL}]┌─┐ ╶─╮[/bold {A7_SIGNAL}]   [dim {A7_MUTED}]A7 · OPUS #{A7_OPUS}[/dim {A7_MUTED}]\n"
         f"[bold {A7_SIGNAL}]├─┤   │[/bold {A7_SIGNAL}]   [bold {A7_TEXT}]HAUSTUS[/bold {A7_TEXT}]\n"
         f"[bold {A7_SIGNAL}]╵ ╵   ╵[/bold {A7_SIGNAL}]   [dim {A7_MUTED}]worldline {A7_WORLDLINE}[/dim {A7_MUTED}]\n\n"
         + "  ".join(status_parts)
+        + update_line
     )
     return Panel(banner_content, box=BOX_STYLES["normal"], border_style=A7_SIGNAL, padding=(0, 2))
 
@@ -406,7 +419,17 @@ def make_progress_bar(percent: float, width: int = 24) -> Text:
     res.append(f"  {p:>5.1f}%", style=f"bold {A7_TEXT}")
     return res
 
-def print_summary_table(total: int, succeeded: int, skipped: int, failed: int, output_dir: str, failed_urls_list: list | None = None):
+def print_summary_table(
+    total: int,
+    succeeded: int,
+    skipped: int,
+    failed: int,
+    output_dir: str,
+    failed_urls_list: list | None = None,
+    failed_reasons: dict | None = None,
+):
+    from core.archive import save_failed_reasons
+
     m_grid = Table.grid(expand=True)
     m_grid.add_column(ratio=1)
     m_grid.add_column(ratio=1)
@@ -432,6 +455,7 @@ def print_summary_table(total: int, succeeded: int, skipped: int, failed: int, o
                 os.remove(failed_file)
             except OSError:
                 pass
+        save_failed_reasons(output_dir, {})
     else:
         issues_text.append(f"Encountered {failed} failed or inaccessible item(s).\n", style="bold red")
         if failed_urls_list:
@@ -440,9 +464,21 @@ def print_summary_table(total: int, succeeded: int, skipped: int, failed: int, o
                 with open(failed_file, "w", encoding="utf-8") as f:
                     f.write("\n".join(failed_urls_list) + "\n")
                 issues_text.append(f"Failed URLs saved to: {failed_file}\n", style="yellow")
-                issues_text.append("Tip: You can re-run specifically for failed URLs using 'failed_urls.txt'", style="dim")
             except (IOError, OSError):
                 pass
+            if failed_reasons:
+                save_failed_reasons(output_dir, failed_reasons)
+                for f_url in failed_urls_list[:6]:
+                    meta = failed_reasons.get(f_url) or {}
+                    code = meta.get("code") or "UNKNOWN"
+                    detail = meta.get("detail") or "Download failed"
+                    short_url = f_url if len(f_url) <= 48 else f_url[:45] + "..."
+                    issues_text.append(f"  [{code}] ", style=f"bold {A7_DANGER}")
+                    issues_text.append(f"{detail}  ", style=f"{A7_TEXT}")
+                    issues_text.append(f"({short_url})\n", style=f"dim {A7_MUTED}")
+                if len(failed_urls_list) > 6:
+                    issues_text.append(f"  ... and {len(failed_urls_list) - 6} more (see .failed_reasons.json)\n", style="dim")
+            issues_text.append("Tip: Re-run failed items with --retry-failed or 'failed_urls.txt'", style="dim")
 
     p_iss = Panel(issues_text, title="ISSUES", title_align="left", box=BOX_STYLES["normal"], border_style="cyan")
 

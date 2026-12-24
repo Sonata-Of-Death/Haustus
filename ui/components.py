@@ -114,7 +114,7 @@ def select_menu(
 
     if not sys.stdin.isatty():
         if banner:
-            console.print(banner)
+            console.print(banner() if callable(banner) else banner)
         table = Table(
             title=f"[bold {A7_SIGNAL}]{title}[/bold {A7_SIGNAL}]" if title else None,
             box=BOX_STYLES["normal"],
@@ -145,8 +145,12 @@ def select_menu(
     last_lines = 0
 
     if footer_keys is None:
-        has_letters = any(it.key.upper() in ("A", "B") for it in items)
-        jump_hint = "[1-9/A/B] Jump" if has_letters else "[1-9] Jump"
+        alpha_keys = sorted({it.key.upper() for it in items if len(it.key) == 1 and it.key.isalpha()})
+        if alpha_keys:
+            rng = f"{alpha_keys[0]}-{alpha_keys[-1]}" if len(alpha_keys) > 1 else alpha_keys[0]
+            jump_hint = f"[1-9/{rng}] Jump"
+        else:
+            jump_hint = "[1-9] Jump"
         filt_hint = " [/] Filter" if (allow_filter or len(items) > 9) else ""
         footer_keys = f"[Up/Down] Move [Enter] Open {jump_hint}{filt_hint} [H/?] Help [Esc] Back [Q] Quit"
 
@@ -247,9 +251,10 @@ def select_menu(
                 body_grid = menu_panel
 
             if banner:
+                active_banner = banner() if callable(banner) else banner
                 outer_grid = Table.grid(expand=True)
                 outer_grid.add_column(ratio=1)
-                outer_grid.add_row(banner)
+                outer_grid.add_row(active_banner)
                 outer_grid.add_row(body_grid)
                 screen = render_screen(breadcrumb, outer_grid, footer_keys)
             else:

@@ -47,6 +47,24 @@ def _resolve_worldline() -> str:
 
 # Terminal palette and UI theme tokens.
 A7_SIGNAL = "#E87A24"
+
+_HOTKEY_LETTERS = "ABCDEFGIJLMNOPRTUVXYZ"
+
+
+def assign_menu_hotkey(index: int, reserved: set[str] | None = None) -> str:
+    """Assign a single-character keyboard hotkey for a 1-based menu index.
+
+    Returns '1'..'9' for the first 9 items, then single uppercase letters
+    excluding navigation/help/quit keys (H, Q, W, S, K) and any caller-reserved keys.
+    """
+    skip = {k.upper() for k in (reserved or set())}
+    if 1 <= index <= 9 and str(index) not in skip:
+        return str(index)
+    pool = [ch for ch in _HOTKEY_LETTERS if ch not in skip]
+    offset = max(0, index - 10)
+    if offset < len(pool):
+        return pool[offset]
+    return pool[offset % len(pool)] if pool else str(index % 10)
 A7_FILAMENT = "#FFB47A"
 A7_MUTED = "#9A9187"
 A7_OK = "#4E9A7F"
