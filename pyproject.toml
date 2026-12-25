@@ -76,6 +76,7 @@ Changelog = "https://github.com/Sonata-Of-Death/Haustus/blob/main/CHANGELOG.md"
 [tool.setuptools]
 packages = [
     "core",
+    "core.archive_store",
     "core.cookie_store",
     "features",
     "features.download_pipeline",
