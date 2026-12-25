@@ -82,7 +82,8 @@ packages = [
     "features.download_pipeline",
     "features.settings_menu",
     "platforms",
-    "ui"
+    "ui",
+    "ui.live_dashboard"
 ]
 py-modules = ["haustus"]
 
