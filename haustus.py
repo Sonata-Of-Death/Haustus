@@ -123,6 +123,7 @@ def interactive_menu():
             MenuItem("D", "Subscriptions & Sync All", "Save favorite channels/playlists and download only new items", group="CHANNELS", value="D"),
             MenuItem("A", "Clipboard Watcher", "Live terminal clipboard monitor with selective queue or auto-download", group="TOOLS", value="A"),
             MenuItem("B", "Local Media Tools", "Extract audio, convert format, compress video, trim, master & tag", group="TOOLS", value="B"),
+            MenuItem("E", "Download Presets", "Create and manage reusable quality, naming, and post-processing profiles", group="TOOLS", value="E"),
             MenuItem("9", "Settings & Accounts", "11 platform credentials, speed limiter, missing file policy, folder presets", group="SYSTEM", value="9"),
             MenuItem("0", "Exit Workstation", "Safely close session checkpoints and exit", group="SYSTEM", danger=True, value="0"),
         ]
@@ -145,6 +146,7 @@ def interactive_menu():
                 "8": [("Supported", "TikTok Reposts, Instagram Reposts, X Retweets"), ("Data", "JSON exports or live session feeds"), ("Deduplication", "Archive-aware incremental sync")],
                 "A": [("Mode", config_mgr.get_clipboard_watcher_mode().upper()), ("Scope", config_mgr.get_clipboard_watcher_scope()), ("Controls", "Space toggle, P pause, F filter, D download")],
                 "B": [("Tools", "Extract Audio, Convert, Compress, Trim"), ("Mastering", "EBU R128 loudness normalization"), ("Tagging", "Title, Artist, Album & Cover Art")],
+                "E": [("Presets", "Built-in + custom download profiles"), ("Scopes", "Quality, template, SponsorBlock, workers"), ("CLI", "--preset <name> / --preset-list")],
                 "C": [("Archive", ".download_history.txt disk verification"), ("Recovery", "One-click retry of failed_urls.txt"), ("CLI", "--retry-failed")],
                 "D": [("Saved", f"{len(SubscriptionManager().list_all())} subscriptions"), ("Sync", "Flat discovery + archive delta only"), ("CLI", "--sync / --sync-add")],
                 "9": [("Sessions", f"11 Platforms ({sum(1 for p in PLATFORMS_REGISTRY if config_mgr.get_cookie_profiles(p['id']))} signed in)"), ("Limiter", config_mgr.get_default_speed_limit() or "Unlimited"), ("Folder", os.path.basename(config_mgr.get_default_output_dir()) or config_mgr.get_default_output_dir())],
@@ -182,7 +184,7 @@ def interactive_menu():
             breadcrumb="Main Menu",
             default_index=0,
             details_generator=_main_details,
-            footer_keys="[Up/Down] Move [Enter] Open [1-9/A-D] Jump [H/?] Help [Esc] Back [Q] Quit",
+            footer_keys="[Up/Down] Move [Enter] Open [1-9/A-E] Jump [H/?] Help [Esc] Back [Q] Quit",
             banner=render_banner,
         )
 
@@ -235,6 +237,10 @@ def interactive_menu():
             from features.local_media import run_local_media_tools_menu
 
             run_local_media_tools_menu()
+        elif choice_up == "E":
+            from features.presets import run_presets_menu
+
+            run_presets_menu()
         elif choice_up == "C":
             from features.history_browser import run_history_browser_menu
 
@@ -304,6 +310,8 @@ def main():
     parser.add_argument("--parallel", action="store_true", help="Enable parallel downloads (equivalent to --workers 4)")
     parser.add_argument("--workers", type=int, default=None, help="Concurrent video download workers (1-8; default from Settings: 1)")
     parser.add_argument("--template", default=None, help="Custom filename template (e.g. '[Date] - [Creator] - [Title]')")
+    parser.add_argument("--preset", default=None, help="Apply a built-in or custom download preset by ID or name")
+    parser.add_argument("--preset-list", action="store_true", help="List available download presets and exit")
     parser.add_argument("--sync", action="store_true", help="Sync all enabled subscriptions (download only new items)")
     parser.add_argument("--sync-add", help="Add a channel, playlist, or profile URL to subscriptions")
     parser.add_argument("--sync-name", help="Optional display name for --sync-add")
@@ -354,6 +362,35 @@ def main():
         run_session_health_check(config_mgr)
         return
 
+    if args.preset_list:
+        from features.presets import print_presets_table
+
+        print_presets_table()
+        return
+
+    active_preset = None
+    if args.preset:
+        from core.presets import PresetManager
+
+        active_preset = PresetManager().find(args.preset)
+        if active_preset is None:
+            console.print(f"[bold {A7_DANGER}][-] Unknown preset: {args.preset}. Use --preset-list to see available presets.[/bold {A7_DANGER}]")
+            sys.exit(2)
+        console.print(f"[bold {A7_SIGNAL}][PRESET][/bold {A7_SIGNAL}] Applying '{active_preset.name}' ({active_preset.id})")
+        if args.output == default_out_dir and active_preset.output_dir:
+            args.output = active_preset.output_dir
+        if args.template is None and active_preset.filename_template:
+            args.template = active_preset.filename_template
+        if args.sponsorblock is None and active_preset.sponsorblock:
+            args.sponsorblock = active_preset.sponsorblock
+        if not args.subtitles and active_preset.subtitles:
+            args.subtitles = True
+        if not args.normalize and active_preset.normalize:
+            args.normalize = True
+        if args.workers is None and not args.parallel and active_preset.workers > 1:
+            args.workers = active_preset.workers
+        if args.embed_metadata is None and not args.no_embed_metadata:
+            args.embed_metadata = active_preset.embed_metadata
     if args.speed_limit:
         config_mgr.set_default_speed_limit(args.speed_limit)
 
@@ -387,10 +424,15 @@ def main():
 
         prepare_spotify_cookies(args.spotify_cookies)
 
-    mode = "audio" if args.audio or str(args.quality).lower() == "audio" else "video"
-    video_quality = args.quality or "best"
-    audio_format = args.audio_format.lower()
-    audio_quality = args.audio_quality
+    if args.audio or str(args.quality).lower() == "audio":
+        mode = "audio"
+    elif active_preset is not None and not args.quality:
+        mode = active_preset.mode
+    else:
+        mode = "video"
+    video_quality = args.quality or (active_preset.video_quality if active_preset else "best")
+    audio_format = (active_preset.audio_format if (active_preset and args.audio_format == "mp3") else args.audio_format).lower()
+    audio_quality = active_preset.audio_quality if (active_preset and args.audio_quality == "192") else args.audio_quality
 
     if args.watch:
         from features.clipboard_watcher import run_clipboard_watcher

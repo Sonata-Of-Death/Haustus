@@ -830,6 +830,11 @@ def run_preflight_screen(
     smart_filters = None
     clip_range = None
     subtitles = False
+    split_chapters = False
+    normalize = False
+    sponsorblock = None
+    filename_template = None
+    active_preset = None
     workers = config_mgr.get_default_workers()
 
     if not sys.stdin.isatty():
@@ -843,6 +848,10 @@ def run_preflight_screen(
             "smart_filters": smart_filters,
             "clip_range": clip_range,
             "subtitles": subtitles,
+            "split_chapters": split_chapters,
+            "normalize": normalize,
+            "sponsorblock": sponsorblock,
+            "filename_template": filename_template,
             "workers": workers,
         }
 
@@ -865,9 +874,11 @@ def run_preflight_screen(
         meta_summary = "Enabled (Cover Art + Tags)" if embed_meta else "Disabled (Raw Media)"
         clip_summary = clip_range if clip_range else "Full Media (No Clip)"
         sub_summary = "Enabled (.srt / .vtt)" if subtitles else "Off"
+        preset_summary = active_preset or "None (Custom)"
 
         items = [
             MenuItem("1", "[START DOWNLOAD NOW]", f"Launch download for {target_label}", group="READY", value="start"),
+            MenuItem("P", f"Preset:    {preset_summary}", "Apply a saved download profile / preset [P]", group="PRE-FLIGHT CONFIGURATION", value="preset"),
             MenuItem("F", f"Folder:    {out_dir}", "Change destination folder [F]", group="PRE-FLIGHT CONFIGURATION", value="folder"),
             MenuItem("Q", f"Quality:   {q_summary}", "Change video resolution or audio bitrate [Q]", group="PRE-FLIGHT CONFIGURATION", value="quality"),
             MenuItem("M", f"Metadata:  {meta_summary}", "Toggle cover art & tag embedding [M]", group="PRE-FLIGHT CONFIGURATION", value="metadata"),
@@ -917,8 +928,31 @@ def run_preflight_screen(
                 "smart_filters": smart_filters,
                 "clip_range": clip_range,
                 "subtitles": subtitles,
+                "split_chapters": split_chapters,
+                "normalize": normalize,
+                "sponsorblock": sponsorblock,
+                "filename_template": filename_template,
                 "workers": workers,
             }
+        elif choice == "preset":
+            from features.presets import choose_preset_interactive
+
+            picked = choose_preset_interactive()
+            if picked is not None:
+                active_preset = picked.name
+                mode = picked.mode
+                v_qual = picked.video_quality
+                a_fmt = picked.audio_format
+                a_qual = picked.audio_quality
+                if picked.output_dir:
+                    out_dir = picked.output_dir
+                embed_meta = picked.embed_metadata
+                subtitles = picked.subtitles
+                split_chapters = picked.split_chapters
+                normalize = picked.normalize
+                sponsorblock = picked.sponsorblock
+                filename_template = picked.filename_template
+                workers = picked.workers
         elif choice == "workers":
             workers = (workers % 4) + 1
         elif choice == "folder":
