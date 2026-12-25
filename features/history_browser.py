@@ -1,4 +1,4 @@
-"""Interactive Download History Browser and one-click Retry Failed workflow."""
+"""Interactive Download History Browser with search, filters, pruning, and one-click Retry Failed."""
 import os
 import subprocess
 import sys
@@ -7,12 +7,19 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from core.archive import list_failed_urls, list_recent_history, load_failed_reasons
+from core.archive import (
+    clear_failed_urls,
+    filter_history_entries,
+    list_failed_urls,
+    list_recent_history,
+    load_failed_reasons,
+    prune_missing_history,
+)
 from core.constants import A7_BRASS, A7_DANGER, A7_MUTED, A7_OK, A7_SIGNAL, A7_TEXT
 from core.instances import config_mgr
 from core.logging_utils import get_logger
 from features.downloader import download_urls
-from ui.components import interactive_select, pause_prompt
+from ui.components import ask_input, interactive_confirm, interactive_select, pause_prompt
 from ui.theme import BOX_STYLES, clear_terminal, console
 
 logger = get_logger(__name__)
@@ -78,10 +85,26 @@ def retry_failed_downloads(
     )
 
 
-def _render_history_overview(output_dir: str, recent: list[dict], failed: list[str]) -> None:
+def _render_history_overview(
+    output_dir: str,
+    recent: list[dict],
+    failed: list[str],
+    platform_filter: str | None = None,
+    status_filter: str = "all",
+    search_query: str = "",
+) -> None:
     """Render recent history table and failed URLs summary panel."""
+    filter_parts: list[str] = []
+    if platform_filter and platform_filter != "all":
+        filter_parts.append(f"platform={platform_filter}")
+    if status_filter and status_filter != "all":
+        filter_parts.append(f"status={status_filter}")
+    if search_query:
+        filter_parts.append(f"query='{search_query}'")
+    filter_badge = f" [{', '.join(filter_parts)}]" if filter_parts else ""
+
     hist_table = Table(
-        title=f"[bold {A7_SIGNAL}]RECENT DOWNLOAD HISTORY (LATEST {len(recent)})[/bold {A7_SIGNAL}]",
+        title=f"[bold {A7_SIGNAL}]RECENT DOWNLOAD HISTORY ({len(recent)} shown){filter_badge}[/bold {A7_SIGNAL}]",
         box=BOX_STYLES["normal"],
         border_style=A7_SIGNAL,
         header_style=f"bold {A7_BRASS}",
@@ -93,9 +116,9 @@ def _render_history_overview(output_dir: str, recent: list[dict], failed: list[s
     hist_table.add_column("Disk Status", width=12)
 
     if not recent:
-        hist_table.add_row("-", "-", "No history entries found in .download_history.txt", "-")
+        hist_table.add_row("-", "-", "No matching history entries found", "-")
     else:
-        for idx, entry in enumerate(recent[:25], 1):
+        for idx, entry in enumerate(recent[:50], 1):
             st = Text("[ON DISK]", style=f"bold {A7_OK}") if entry["on_disk"] else Text("[MISSING]", style=f"bold {A7_DANGER}")
             hist_table.add_row(str(idx), entry["platform"].title(), entry["item_id"], st)
 
@@ -129,15 +152,72 @@ def _render_history_overview(output_dir: str, recent: list[dict], failed: list[s
     console.print(hist_table)
 
 
+def _prompt_history_filters(
+    platform_filter: str | None,
+    status_filter: str,
+    search_query: str,
+) -> tuple[str | None, str, str]:
+    sub = interactive_select(
+        "SEARCH / FILTER HISTORY",
+        [
+            {"key": "1", "title": "Search by ID / Keyword", "desc": f"Current: '{search_query or '(none)'}'", "value": "query"},
+            {"key": "2", "title": "Filter by Platform", "desc": f"Current: {platform_filter or 'all'}", "value": "platform"},
+            {"key": "3", "title": "Filter by Disk Status", "desc": f"Current: {status_filter}", "value": "status"},
+            {"key": "0", "title": "[BACK] Done", "desc": "Apply filters", "value": "back"},
+        ],
+        default_index=0,
+        border_style=A7_SIGNAL,
+    )
+    if sub == "query":
+        raw = ask_input("[bold cyan]Enter item ID or platform keyword (empty to clear)[/bold cyan]", default=search_query)
+        search_query = raw.strip() if raw is not None else search_query
+    elif sub == "platform":
+        raw_p = ask_input("[bold cyan]Platform name (e.g. youtube, instagram, tiktok, or all)[/bold cyan]", default=platform_filter or "all")
+        if raw_p is not None:
+            clean_p = raw_p.strip().lower()
+            platform_filter = None if (not clean_p or clean_p == "all") else clean_p
+    elif sub == "status":
+        st_pick = interactive_select(
+            "FILTER BY DISK STATUS",
+            [
+                {"key": "1", "title": "All Entries", "desc": "Show both on-disk and missing items", "value": "all"},
+                {"key": "2", "title": "On Disk Only", "desc": "Show verified files currently on disk", "value": "on_disk"},
+                {"key": "3", "title": "Missing Only", "desc": "Show archived entries whose files were deleted", "value": "missing"},
+            ],
+            default_index=0,
+            border_style=A7_SIGNAL,
+        )
+        if st_pick in ("all", "on_disk", "missing"):
+            status_filter = str(st_pick)
+    return platform_filter, status_filter, search_query
+
+
 def run_history_browser_menu() -> None:
-    """Display interactive Download History Browser and one-click Retry Failed action."""
+    """Display interactive Download History Browser with search, filter, prune, and retry."""
+    platform_filter: str | None = None
+    status_filter = "all"
+    search_query = ""
+
     while True:
         clear_terminal()
         out_dir = config_mgr.get_default_output_dir()
-        recent = list_recent_history(out_dir, limit=50)
+        all_recent = list_recent_history(out_dir, limit=500)
+        filtered = filter_history_entries(
+            all_recent,
+            platform=platform_filter,
+            status=status_filter,
+            query=search_query,
+        )
         failed = list_failed_urls(out_dir)
 
-        _render_history_overview(out_dir, recent, failed)
+        _render_history_overview(
+            out_dir,
+            filtered,
+            failed,
+            platform_filter=platform_filter,
+            status_filter=status_filter,
+            search_query=search_query,
+        )
 
         opts = [
             {
@@ -159,12 +239,38 @@ def run_history_browser_menu() -> None:
                 "value": "refresh",
             },
             {
-                "key": "0",
-                "title": "[BACK] Return to Main Menu",
-                "desc": "Go back",
-                "value": "back",
+                "key": "4",
+                "title": "Search / Filter History",
+                "desc": "Filter by keyword, platform, or [MISSING] / [ON DISK]",
+                "value": "filter",
+            },
+            {
+                "key": "5",
+                "title": "Prune Missing Entries from Archive",
+                "desc": "Remove [MISSING] records from .download_history.txt so they can re-download",
+                "value": "prune",
+            },
+            {
+                "key": "6",
+                "title": f"Clear Failed URLs Queue ({len(failed)})",
+                "desc": "Delete failed_urls.txt and .failed_reasons.json",
+                "value": "clear_failed",
             },
         ]
+        if platform_filter or status_filter != "all" or search_query:
+            opts.append({
+                "key": "7",
+                "title": "Reset Filters",
+                "desc": "Show all recent history entries",
+                "value": "reset_filters",
+            })
+        opts.append({
+            "key": "0",
+            "title": "[BACK] Return to Main Menu",
+            "desc": "Go back",
+            "value": "back",
+        })
+
         pick = interactive_select(
             "HISTORY & RETRY FAILED",
             opts,
@@ -193,3 +299,24 @@ def run_history_browser_menu() -> None:
                 pause_prompt("Press [Enter] to continue...")
         elif pick == "open":
             _open_folder(out_dir)
+        elif pick == "filter":
+            platform_filter, status_filter, search_query = _prompt_history_filters(
+                platform_filter, status_filter, search_query
+            )
+        elif pick == "prune":
+            if interactive_confirm("Remove all [MISSING] entries from .download_history.txt?", default=False):
+                removed = prune_missing_history(out_dir)
+                console.print(f"[bold {A7_OK}][OK] Pruned {removed} missing entry(ies) from archive.[/bold {A7_OK}]")
+                pause_prompt("Press [Enter] to continue...")
+        elif pick == "clear_failed":
+            if not failed:
+                console.print(f"[bold {A7_OK}][INFO] No failed URLs to clear.[/bold {A7_OK}]")
+                pause_prompt("Press [Enter] to continue...")
+            elif interactive_confirm(f"Clear {len(failed)} queued failed URL(s)?", default=False):
+                cleared = clear_failed_urls(out_dir)
+                console.print(f"[bold {A7_OK}][OK] Cleared {cleared} failed URL(s).[/bold {A7_OK}]")
+                pause_prompt("Press [Enter] to continue...")
+        elif pick == "reset_filters":
+            platform_filter = None
+            status_filter = "all"
+            search_query = ""

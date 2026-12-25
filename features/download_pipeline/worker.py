@@ -8,7 +8,12 @@ import yt_dlp
 from core.instances import config_mgr
 from core.naming import compile_ydl_outtmpl
 from core.urls import is_youtube_url
-from core.ytdl_format import apply_resilient_ytdl_defaults, get_sponsorblock_postprocessors, get_ydl_format
+from core.ytdl_format import (
+    apply_resilient_ytdl_defaults,
+    get_split_chapters_postprocessor,
+    get_sponsorblock_postprocessors,
+    get_ydl_format,
+)
 from ui.quality import parse_time_range
 from ui.theme import FFMPEG_EXE, console
 
@@ -55,6 +60,7 @@ def build_ydl_options(
     finished_collector: Callable[[dict], None],
     verbose: bool = True,
     filename_template: str | None = None,
+    split_chapters: bool = False,
 ) -> tuple[dict[str, Any], list[str]]:
     """Build yt-dlp options dictionary and return (ydl_opts, filtered_urls)."""
     audio_lang = config_mgr.get_preferred_audio_lang()
@@ -70,6 +76,12 @@ def build_ydl_options(
         pps = list(pps) + sb_pps
         if verbose:
             console.print(f"[dim][SPONSORBLOCK] Mode active: {sb_mode}[/dim]")
+
+    ch_pps = get_split_chapters_postprocessor() if split_chapters else []
+    if ch_pps:
+        pps = list(pps) + ch_pps
+        if verbose:
+            console.print("[bold cyan][CHAPTERS] Auto-splitting media by chapters active[/bold cyan]")
 
     active_tpl = filename_template if filename_template is not None else config_mgr.get_filename_template()
     has_any_yt = any(is_youtube_url(u) for u in cleaned_urls)
@@ -99,6 +111,7 @@ def build_ydl_options(
         "_embed_metadata": embed_metadata,
         "_audio_lang": audio_lang,
         "_sponsorblock_pps": sb_pps,
+        "_split_chapters_pps": ch_pps,
         "_organize_mode": organize_mode,
         "_filename_template": active_tpl,
     }

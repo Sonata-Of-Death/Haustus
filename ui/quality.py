@@ -874,6 +874,7 @@ def run_preflight_screen(
         meta_summary = "Enabled (Cover Art + Tags)" if embed_meta else "Disabled (Raw Media)"
         clip_summary = clip_range if clip_range else "Full Media (No Clip)"
         sub_summary = "Enabled (.srt / .vtt)" if subtitles else "Off"
+        chapters_summary = "Enabled (FFmpegSplitChapters)" if split_chapters else "Off"
         preset_summary = active_preset or "None (Custom)"
 
         items = [
@@ -884,6 +885,7 @@ def run_preflight_screen(
             MenuItem("M", f"Metadata:  {meta_summary}", "Toggle cover art & tag embedding [M]", group="PRE-FLIGHT CONFIGURATION", value="metadata"),
             MenuItem("C", f"Clip:      {clip_summary}", "Download a specific time range (e.g. 01:20-03:45) [C]", group="PRE-FLIGHT CONFIGURATION", value="clip"),
             MenuItem("T", f"Subtitles: {sub_summary}", "Toggle downloading/embedding subtitles (.srt/.vtt) [T]", group="PRE-FLIGHT CONFIGURATION", value="subtitles"),
+            MenuItem("K", f"Chapters:  {chapters_summary}", "Toggle splitting media into separate chapter files [K]", group="PRE-FLIGHT CONFIGURATION", value="chapters"),
         ]
         if not is_single:
             items.insert(3, MenuItem("S", f"Filters:   {filt_summary}", "Configure Date, Duration, or Count limits [S]", group="PRE-FLIGHT CONFIGURATION", value="filters"))
@@ -904,6 +906,7 @@ def run_preflight_screen(
             t.add_row("Metadata", Text(meta_summary, style=f"{A7_TEXT}"))
             t.add_row("Clip Range", Text(clip_summary, style=f"{A7_SIGNAL}" if clip_range else f"dim {A7_MUTED}"))
             t.add_row("Subtitles", Text(sub_summary, style=f"bold {A7_OK}" if subtitles else f"dim {A7_MUTED}"))
+            t.add_row("Chapters", Text(chapters_summary, style=f"bold {A7_OK}" if split_chapters else f"dim {A7_MUTED}"))
             return Panel(t, title="PRE-FLIGHT SUMMARY", title_align="left", box=BOX_STYLES["normal"], border_style=A7_SIGNAL)
 
         choice = select_menu(
@@ -972,3 +975,5 @@ def run_preflight_screen(
             clip_range = prompt_time_range(clip_range)
         elif choice == "subtitles":
             subtitles = not subtitles
+        elif choice == "chapters":
+            split_chapters = not split_chapters

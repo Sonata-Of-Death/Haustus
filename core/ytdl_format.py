@@ -34,6 +34,11 @@ def get_sponsorblock_postprocessors(mode: str) -> list[dict]:
     ]
 
 
+def get_split_chapters_postprocessor() -> list[dict[str, Any]]:
+    """Build yt-dlp postprocessor configuration for splitting media by chapters."""
+    return [{"key": "FFmpegSplitChapters", "force_keyframes": False}]
+
+
 def get_ydl_format(
     mode: str = "video",
     video_quality: str = "best",

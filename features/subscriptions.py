@@ -123,6 +123,7 @@ def _resolve_subscription_options(
         "sponsorblock": preset.sponsorblock if preset else None,
         "embed_metadata": preset.embed_metadata if preset else None,
         "subtitles": preset.subtitles if preset else False,
+        "split_chapters": preset.split_chapters if preset else False,
         "normalize": preset.normalize if preset else False,
         "smart_filters": smart_filters,
     }
@@ -196,6 +197,7 @@ def sync_subscription(
         sponsorblock=opts["sponsorblock"],
         embed_metadata=opts["embed_metadata"],
         subtitles=opts["subtitles"],
+        split_chapters=opts["split_chapters"],
         normalize=opts["normalize"],
         smart_filters=opts["smart_filters"],
     )

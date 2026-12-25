@@ -328,3 +328,113 @@ def list_failed_urls(output_dir: str) -> list[str]:
         except OSError:
             continue
     return urls
+
+
+def filter_history_entries(
+    entries: list[dict[str, Any]],
+    platform: str | None = None,
+    status: str | None = None,
+    query: str | None = None,
+) -> list[dict[str, Any]]:
+    """Filter history entry dicts by platform, disk status ('on_disk'/'missing'), and keyword query."""
+    plat_f = (platform or "").strip().lower()
+    st_f = (status or "").strip().lower()
+    q_f = (query or "").strip().lower()
+
+    out: list[dict[str, Any]] = []
+    for entry in entries:
+        e_plat = str(entry.get("platform") or "").strip().lower()
+        e_id = str(entry.get("item_id") or "").strip().lower()
+        on_disk = bool(entry.get("on_disk", False))
+        if plat_f and plat_f != "all" and e_plat != plat_f:
+            continue
+        if st_f == "on_disk" and not on_disk:
+            continue
+        if st_f == "missing" and on_disk:
+            continue
+        if q_f and q_f not in e_id and q_f not in e_plat:
+            continue
+        out.append(entry)
+    return out
+
+
+def prune_missing_history(output_dir: str) -> int:
+    """Atomically remove entries from .download_history.txt whose files are missing from disk."""
+    if not output_dir:
+        return 0
+    abs_out = os.path.abspath(output_dir)
+    archive_path = os.path.join(abs_out, HISTORY_FILE)
+    if not os.path.isfile(archive_path):
+        return 0
+    try:
+        with open(archive_path, "r", encoding="utf-8", errors="ignore") as f:
+            lines = [line.strip() for line in f if line.strip()]
+    except OSError:
+        return 0
+
+    dir_indexes: dict[str, DirectoryIndex] = {}
+
+    def _get_index(target_dir: str) -> DirectoryIndex | None:
+        if not os.path.isdir(target_dir):
+            return None
+        if target_dir not in dir_indexes:
+            dir_indexes[target_dir] = DirectoryIndex(target_dir)
+        return dir_indexes[target_dir]
+
+    kept: list[str] = []
+    removed = 0
+    for line in lines:
+        parts = line.split(maxsplit=1)
+        if len(parts) == 2:
+            platform, item_id = parts[0].strip(), parts[1].strip()
+        else:
+            platform, item_id = "media", parts[0].strip()
+        if item_id and _is_item_present_in_archive_tree(abs_out, platform, item_id, _get_index):
+            kept.append(line)
+        else:
+            removed += 1
+
+    if removed == 0:
+        return 0
+
+    fd, tmp_path = tempfile.mkstemp(dir=abs_out, prefix=".hist_")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            if kept:
+                f.write("\n".join(kept) + "\n")
+        os.replace(tmp_path, archive_path)
+    except OSError:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        return 0
+    return removed
+
+
+def clear_failed_urls(output_dir: str) -> int:
+    """Clear failed_urls.txt across candidate directories and remove .failed_reasons.json."""
+    if not output_dir:
+        return 0
+    seen: set[str] = set()
+    for c_dir in _candidate_failed_url_dirs(output_dir):
+        failed_path = os.path.join(c_dir, "failed_urls.txt")
+        if not os.path.isfile(failed_path):
+            continue
+        try:
+            with open(failed_path, "r", encoding="utf-8", errors="ignore") as f:
+                for raw in f:
+                    clean = raw.strip()
+                    if clean and not clean.startswith("#"):
+                        seen.add(clean)
+            os.remove(failed_path)
+        except OSError:
+            continue
+    reasons_path = os.path.join(os.path.abspath(output_dir), FAILED_REASONS_FILE)
+    if os.path.isfile(reasons_path):
+        try:
+            os.remove(reasons_path)
+        except OSError:
+            pass
+    return len(seen)

@@ -107,6 +107,7 @@ def _run_parallel_batch(
     disk_presence_fn: Any,
     downloaded_files_batch: list[str],
     batch_dir_indexes: dict[str, DirectoryIndex],
+    split_chapters: bool = False,
 ) -> tuple[int, int, int, list[str], dict[str, dict[str, str]], bool]:
     """Execute batch downloads concurrently with one isolated yt-dlp + Session per worker."""
     state_lock = threading.Lock()
@@ -225,6 +226,7 @@ def _run_parallel_batch(
                 finished_collector=_collect_local,
                 verbose=False,
                 filename_template=active_template,
+                split_chapters=split_chapters,
             )
 
             _acquire_domain_limiter(limiters, url)
@@ -376,6 +378,7 @@ def download_urls(
     prefetched_info: dict[str, dict] | None = None,
     workers: int | None = None,
     filename_template: str | None = None,
+    split_chapters: bool = False,
 ):
     """Batch download URLs across all supported platforms."""
     summary_fn = _facade_attr("print_summary_table", print_summary_table)
@@ -500,7 +503,8 @@ def download_urls(
                 audio_format=audio_format, audio_quality=audio_quality,
                 delay=delay, embed_metadata=embed_metadata,
                 sponsorblock=sponsorblock, clip_range=clip_range,
-                subtitles=subtitles, smart_filters=smart_filters,
+                subtitles=subtitles, split_chapters=split_chapters,
+                smart_filters=smart_filters,
                 proxy=proxy, use_aria2=use_aria2,
                 cookie_file=cookie_file, browser=browser, cj=cj,
                 effective_policy=effective_policy, prefetched_info=prefetched_info,
@@ -539,6 +543,7 @@ def download_urls(
             postprocessor_hook=dashboard.postprocessor_hook,
             finished_collector=_collect_finished,
             filename_template=active_template,
+            split_chapters=split_chapters,
         )
 
         session = requests.Session()

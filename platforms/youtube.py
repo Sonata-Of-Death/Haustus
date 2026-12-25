@@ -441,6 +441,9 @@ def process_youtube_url(
                 sb_pps = ydl.params.get("_sponsorblock_pps") or []
                 if sb_pps:
                     pps = list(pps) + list(sb_pps)
+                ch_pps = ydl.params.get("_split_chapters_pps") or []
+                if ch_pps:
+                    pps = list(pps) + list(ch_pps)
                 sub_opts["format"] = fmt_str
                 if pps:
                     sub_opts["postprocessors"] = pps
@@ -534,6 +537,9 @@ def process_youtube_url(
             sb_pps = ydl.params.get("_sponsorblock_pps") or []
             if sb_pps:
                 pps = list(pps) + list(sb_pps)
+            ch_pps = ydl.params.get("_split_chapters_pps") or []
+            if ch_pps:
+                pps = list(pps) + list(ch_pps)
             sub_opts["format"] = fmt_str
             if pps:
                 sub_opts["postprocessors"] = pps

@@ -270,6 +270,7 @@ def main():
     parser.add_argument("-c", "--cookies", help="Path to cookies.txt or raw cookie string / sessionid")
     parser.add_argument("--clip", help="Download a specific time range only (e.g. '01:20-03:45' or '00:01:20-00:03:45')")
     parser.add_argument("--subtitles", action="store_true", help="Download and embed subtitles (.srt / .vtt)")
+    parser.add_argument("--split-chapters", action="store_true", help="Split video/audio into separate files by chapters")
     parser.add_argument("--instagram-stories", help="Download active 24h Instagram Stories for @username or URL")
     parser.add_argument("--instagram-highlights", help="Download Instagram Story Highlights for @username or Highlight URL")
     parser.add_argument("--saved", action="store_true", help="Download all saved posts from your authenticated Instagram account")
@@ -386,6 +387,8 @@ def main():
             args.sponsorblock = active_preset.sponsorblock
         if not args.subtitles and active_preset.subtitles:
             args.subtitles = True
+        if not args.split_chapters and active_preset.split_chapters:
+            args.split_chapters = True
         if not args.normalize and active_preset.normalize:
             args.normalize = True
         if args.workers is None and not args.parallel and active_preset.workers > 1:
@@ -585,6 +588,7 @@ def main():
                 use_archive=cli_use_archive,
                 clip_range=args.clip,
                 subtitles=args.subtitles,
+                split_chapters=args.split_chapters,
                 sponsorblock=args.sponsorblock,
                 dry_run=args.dry_run,
                 workers=cli_workers,
@@ -878,8 +882,9 @@ def main():
             transcode=args.transcode, proxy=args.proxy,
             smart_filters=cli_smart_filters, embed_metadata=cli_embed_metadata,
             is_bulk=True, clip_range=args.clip, subtitles=args.subtitles,
+            split_chapters=args.split_chapters,
             use_archive=cli_use_archive, sponsorblock=args.sponsorblock,
-            dry_run=args.dry_run
+            dry_run=args.dry_run, workers=cli_workers, filename_template=args.template
         )
     elif args.file:
         from features.bulk_file import download_from_file
@@ -896,7 +901,8 @@ def main():
             transcode=args.transcode, proxy=args.proxy,
             smart_filters=cli_smart_filters, embed_metadata=cli_embed_metadata,
             use_archive=cli_use_archive, sponsorblock=args.sponsorblock,
-            dry_run=args.dry_run
+            dry_run=args.dry_run, split_chapters=args.split_chapters,
+            workers=cli_workers, filename_template=args.template
         )
     elif args.user:
         from features.profile import download_profile
@@ -933,8 +939,9 @@ def main():
             transcode=args.transcode, proxy=args.proxy,
             smart_filters=cli_smart_filters, embed_metadata=cli_embed_metadata,
             clip_range=args.clip, subtitles=args.subtitles,
+            split_chapters=args.split_chapters,
             use_archive=cli_use_archive, sponsorblock=args.sponsorblock,
-            dry_run=args.dry_run
+            dry_run=args.dry_run, workers=cli_workers, filename_template=args.template
         )
     else:
         interactive_menu()

@@ -57,6 +57,11 @@ def run_youtube_playlist_menu():
         is_bulk=True,
         clip_range=pf["clip_range"],
         subtitles=pf["subtitles"],
+        split_chapters=pf.get("split_chapters", False),
+        normalize=pf.get("normalize", False),
+        sponsorblock=pf.get("sponsorblock"),
+        filename_template=pf.get("filename_template"),
+        workers=pf.get("workers"),
         cookie_policy=effective_policy,
     )
     pause_prompt("Press [Enter] or [Esc] to return to main menu...")

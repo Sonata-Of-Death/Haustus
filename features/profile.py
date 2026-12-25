@@ -73,6 +73,7 @@ def download_profile(
     embed_metadata: bool = None,
     clip_range: str = None,
     subtitles: bool = False,
+    split_chapters: bool = False,
     use_archive: bool = None,
 ):
     """Download all media from an Instagram, TikTok, YouTube, or X profile/channel."""
@@ -95,6 +96,7 @@ def download_profile(
             transcode=transcode, proxy=proxy,
             smart_filters=smart_filters, embed_metadata=embed_metadata,
             is_bulk=True, clip_range=clip_range, subtitles=subtitles,
+            split_chapters=split_chapters,
             use_archive=use_archive
         )
 
@@ -116,6 +118,7 @@ def download_profile(
             transcode=transcode, proxy=proxy,
             smart_filters=smart_filters, embed_metadata=embed_metadata,
             is_bulk=True, clip_range=clip_range, subtitles=subtitles,
+            split_chapters=split_chapters,
             use_archive=use_archive
         )
 
@@ -198,6 +201,7 @@ def download_profile(
             transcode=transcode, proxy=proxy,
             smart_filters=smart_filters, embed_metadata=embed_metadata,
             is_bulk=True, clip_range=clip_range, subtitles=subtitles,
+            split_chapters=split_chapters,
             use_archive=use_archive
         )
 
@@ -243,6 +247,7 @@ def download_profile(
             transcode=transcode, proxy=proxy,
             smart_filters=smart_filters, embed_metadata=embed_metadata,
             is_bulk=True, clip_range=clip_range, subtitles=subtitles,
+            split_chapters=split_chapters,
             use_archive=use_archive
         )
 
@@ -266,6 +271,7 @@ def download_profile(
             transcode=transcode, proxy=proxy,
             smart_filters=smart_filters, embed_metadata=embed_metadata,
             is_bulk=True, clip_range=clip_range, subtitles=subtitles,
+            split_chapters=split_chapters,
             use_archive=use_archive
         )
 
@@ -327,6 +333,7 @@ def download_profile(
             transcode=transcode, proxy=proxy,
             smart_filters=smart_filters, embed_metadata=embed_metadata,
             is_bulk=True, clip_range=clip_range, subtitles=subtitles,
+            split_chapters=split_chapters,
             use_archive=use_archive
         )
 
@@ -407,5 +414,6 @@ def run_profile_menu():
             embed_metadata=pf["embed_metadata"],
             clip_range=pf["clip_range"],
             subtitles=pf["subtitles"],
+            split_chapters=pf.get("split_chapters", False),
         )
     pause_prompt("Press [Enter] or [Esc] to return to main menu...")

@@ -40,6 +40,9 @@ def download_from_file(
     use_archive: bool = None,
     sponsorblock: str = None,
     dry_run: bool = False,
+    split_chapters: bool = False,
+    workers: int | None = None,
+    filename_template: str | None = None,
 ):
     """Download URLs from text file."""
     path = Path(file_path)
@@ -60,6 +63,8 @@ def download_from_file(
         smart_filters=smart_filters, embed_metadata=embed_metadata,
         is_bulk=is_bulk, use_archive=use_archive,
         sponsorblock=sponsorblock, dry_run=dry_run,
+        split_chapters=split_chapters, workers=workers,
+        filename_template=filename_template,
     )
 
 def run_bulk_file_menu():

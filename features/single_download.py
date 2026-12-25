@@ -101,6 +101,10 @@ def run_single_video_menu():
         is_bulk=False,
         clip_range=pf["clip_range"],
         subtitles=pf["subtitles"],
+        split_chapters=pf.get("split_chapters", False),
+        normalize=pf.get("normalize", False),
+        sponsorblock=pf.get("sponsorblock"),
+        filename_template=pf.get("filename_template"),
         cookie_policy=policy,
         prefetched_info={video_url: prefetched} if prefetched else None,
     )
