@@ -313,6 +313,7 @@ def main():
     parser.add_argument("--preset", default=None, help="Apply a built-in or custom download preset by ID or name")
     parser.add_argument("--preset-list", action="store_true", help="List available download presets and exit")
     parser.add_argument("--sync", action="store_true", help="Sync all enabled subscriptions (download only new items)")
+    parser.add_argument("--sync-only", default=None, help="Sync a single subscription by ID, name, or URL")
     parser.add_argument("--sync-add", help="Add a channel, playlist, or profile URL to subscriptions")
     parser.add_argument("--sync-name", help="Optional display name for --sync-add")
     parser.add_argument("--sync-list", action="store_true", help="List saved subscriptions and exit")
@@ -522,6 +523,25 @@ def main():
             console.print(f"[bold {A7_OK}][OK] Removed subscription: {args.sync_remove}[/bold {A7_OK}]")
         else:
             console.print(f"[bold {A7_DANGER}][-] Subscription not found: {args.sync_remove}[/bold {A7_DANGER}]")
+        return
+
+    if args.sync_only:
+        from core.subscriptions import SubscriptionManager
+        from features.subscriptions import sync_subscription
+
+        mgr = SubscriptionManager()
+        target_sub = mgr.find(args.sync_only)
+        if not target_sub:
+            console.print(f"[bold {A7_DANGER}][-] Subscription not found: {args.sync_only}[/bold {A7_DANGER}]")
+            sys.exit(2)
+        sync_subscription(
+            target_sub,
+            output_dir=args.output,
+            workers=cli_workers,
+            dry_run=args.dry_run,
+            filename_template=args.template,
+            manager=mgr,
+        )
         return
 
     if args.sync:

@@ -67,11 +67,18 @@ class Subscription:
     output_subdir: str | None = None
     mode: str = "default"
     quality: str = "default"
+    audio_format: str = "default"
+    audio_quality: str = "default"
+    filename_template: str | None = None
+    preset: str | None = None
+    date_after: str | None = None
     cookie_policy: str = "public_first"
     enabled: bool = True
     max_items_per_sync: int = 50
     last_synced_at: str | None = None
     last_new_count: int = 0
+    last_failed_count: int = 0
+    last_error: str | None = None
     total_synced: int = 0
 
     @classmethod
@@ -84,11 +91,18 @@ class Subscription:
             output_subdir=raw.get("output_subdir"),
             mode=str(raw.get("mode") or "default"),
             quality=str(raw.get("quality") or "default"),
+            audio_format=str(raw.get("audio_format") or "default"),
+            audio_quality=str(raw.get("audio_quality") or "default"),
+            filename_template=raw.get("filename_template"),
+            preset=raw.get("preset"),
+            date_after=raw.get("date_after"),
             cookie_policy=str(raw.get("cookie_policy") or "public_first"),
             enabled=bool(raw.get("enabled", True)),
             max_items_per_sync=max(1, min(500, int(raw.get("max_items_per_sync") or 50))),
             last_synced_at=raw.get("last_synced_at"),
             last_new_count=int(raw.get("last_new_count") or 0),
+            last_failed_count=int(raw.get("last_failed_count") or 0),
+            last_error=raw.get("last_error"),
             total_synced=int(raw.get("total_synced") or 0),
         )
 
@@ -156,6 +170,11 @@ class SubscriptionManager:
         output_subdir: str | None = None,
         mode: str = "default",
         quality: str = "default",
+        audio_format: str = "default",
+        audio_quality: str = "default",
+        filename_template: str | None = None,
+        preset: str | None = None,
+        date_after: str | None = None,
         cookie_policy: str = "public_first",
         max_items_per_sync: int = 50,
     ) -> Subscription:
@@ -176,6 +195,11 @@ class SubscriptionManager:
             output_subdir=output_subdir,
             mode=mode,
             quality=quality,
+            audio_format=audio_format,
+            audio_quality=audio_quality,
+            filename_template=filename_template,
+            preset=preset,
+            date_after=date_after,
             cookie_policy=cookie_policy,
             enabled=True,
             max_items_per_sync=max(1, min(500, int(max_items_per_sync))),
@@ -204,18 +228,41 @@ class SubscriptionManager:
         sub = self.find(id_or_name)
         if not sub:
             return None
-        allowed = {"name", "output_subdir", "mode", "quality", "cookie_policy", "enabled", "max_items_per_sync"}
+        allowed = {
+            "name",
+            "output_subdir",
+            "mode",
+            "quality",
+            "audio_format",
+            "audio_quality",
+            "filename_template",
+            "preset",
+            "date_after",
+            "cookie_policy",
+            "enabled",
+            "max_items_per_sync",
+        }
         for k, v in changes.items():
             if k in allowed:
+                if k == "max_items_per_sync":
+                    v = max(1, min(500, int(v)))
                 setattr(sub, k, v)
         self.save()
         return sub
 
-    def record_sync_result(self, id_or_name: str, new_downloaded: int) -> None:
+    def record_sync_result(
+        self,
+        id_or_name: str,
+        new_downloaded: int,
+        failed_count: int = 0,
+        last_error: str | None = None,
+    ) -> None:
         sub = self.find(id_or_name)
         if not sub:
             return
         sub.last_synced_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
         sub.last_new_count = max(0, int(new_downloaded))
+        sub.last_failed_count = max(0, int(failed_count))
+        sub.last_error = last_error
         sub.total_synced += max(0, int(new_downloaded))
         self.save()
