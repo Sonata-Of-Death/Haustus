@@ -10,7 +10,7 @@
 <p align="center">
   <a href="https://github.com/Sonata-Of-Death/Haustus/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Sonata-Of-Death/Haustus/ci.yml?branch=main&label=CI&labelColor=1B1917&style=for-the-badge" height="28"></a>
   <img alt="license" src="https://img.shields.io/badge/license-MIT-E87A24?labelColor=1B1917&style=for-the-badge" height="28">
-  <img alt="version" src="https://img.shields.io/badge/version-1.3.0-C8A96E?labelColor=1B1917&style=for-the-badge" height="28">
+  <img alt="version" src="https://img.shields.io/badge/version-1.4.0-C8A96E?labelColor=1B1917&style=for-the-badge" height="28">
   <img alt="python" src="https://img.shields.io/badge/python-3.10+-C8A96E?labelColor=1B1917&style=for-the-badge" height="28">
 </p>
 
@@ -38,47 +38,23 @@ haustus
 haustus "https://www.youtube.com/watch?v=..."
 ```
 
+### 3. Upgrade
+```bash
+# Built-in self-updater (v1.4.0+)
+haustus update
+
+# From v1.3.0 or older
+pip install -U haustus
+```
+
 ---
 
 ## Architecture Overview
 
-```text
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                            USER INTERFACE (TUI / CLI)                       │
-│  ┌───────────────────────────────────────────────────────────────────────┐  │
-│  │ Interactive Arrow-Key Menu (Single Enter, Instant [Esc] Return)       │  │
-│  │ Fast Terminal Navigation, Multi-Profile Sessions & Preset Defaults    │  │
-│  └───────────────────────────────────────────────────────────────────────┘  │
-└──────────────────────────────────────┬──────────────────────────────────────┘
-                                       │
-┌──────────────────────────────────────▼──────────────────────────────────────┐
-│                     CORE INGESTION & NETWORK RESILIENCE                     │
-│  ┌──────────────────────────┐  ┌───────────────────┐  ┌───────────────────┐ │
-│  │ Multi-Profile Sessions   │  │ Adaptive Network  │  │ Session Ledger    │ │
-│  │ Isolated Temp Storage    │  │ Full Jitter + CB  │  │ Atomic Checkpoint │ │
-│  └──────────────────────────┘  └───────────────────┘  └───────────────────┘ │
-│  ┌────────────────────────────────────────────────────────────────────────┐ │
-│  │ High-Throughput Engine: 16-Stream aria2c + Token-Bucket Pacing         │ │
-│  └────────────────────────────────────────────────────────────────────────┘ │
-│  ┌────────────────────────────────────────────────────────────────────────┐ │
-│  │ Rich Live Dashboard: Real-time Speed, ETA, Percentage, Size            │ │
-│  └────────────────────────────────────────────────────────────────────────┘ │
-│  ┌────────────────────────────────────────────────────────────────────────┐ │
-│  │ Smart History & Missing File Ledger (Atomic Verification)              │ │
-│  └────────────────────────────────────────────────────────────────────────┘ │
-└──────────────────────────────────────┬──────────────────────────────────────┘
-                                       │
-┌──────────────────────────────────────▼──────────────────────────────────────┐
-│                    STUDIO MEDIA POST-PROCESSING                             │
-│  ┌──────────────────────────┐  ┌───────────────────┐  ┌───────────────────┐ │
-│  │ GPU Video Transcoding    │  │ EBU R128 Audio    │  │ Subtitle Embedder │ │
-│  │ NVENC / VAAPI / SVT-AV1  │  │ Two-Pass -16 LUFS │  │ Soft Mux (.srt)   │ │
-│  └──────────────────────────┘  └───────────────────┘  └───────────────────┘ │
-│  ┌────────────────────────────────────────────────────────────────────────┐ │
-│  │ Mutagen ID3v2.4 & MP4 Cover Art / Metadata Atom Injection              │ │
-│  └────────────────────────────────────────────────────────────────────────┘ │
-└─────────────────────────────────────────────────────────────────────────────┘
-```
+<p align="center">
+  <img alt="Haustus Architecture" src="https://raw.githubusercontent.com/Sonata-Of-Death/Haustus/main/assets/architecture-dark.svg#gh-dark-mode-only" width="100%">
+  <img alt="Haustus Architecture" src="https://raw.githubusercontent.com/Sonata-Of-Death/Haustus/main/assets/architecture-light.svg#gh-light-mode-only" width="100%">
+</p>
 
 ---
 
@@ -86,7 +62,7 @@ haustus "https://www.youtube.com/watch?v=..."
 
 | Platform | Supported Media | Requires Cookies? |
 | :--- | :--- | :--- |
-| **Instagram** | Full HD Reels, Photo Carousels in subfolders, 24h Stories, Story Highlights, Saved Posts, Reposts | Optional (Required for Stories & Saved) |
+| **Instagram** | Full HD Reels, Photo Carousels in subfolders, Stories & Highlights (Interactive Browser, Photos + Videos), Saved Posts, Reposts | Optional (Public-first; Cookies for Private/Saved) |
 | **TikTok** | Watermark-free HD Videos, Photo Slideshow albums, Original Music, Saved / Favorites, Collections, Reposts | Optional (Required for Favorites) |
 | **YouTube** | Up to 4K/1080p with audio, Shorts, Interactive Playlist picker (Watch Later, Liked), Full Channels | Optional (Age-gate / Private) |
 | **X (Twitter)** | Full HD media tweets, video broadcasts, photo sets, Bookmarks, Retweets, Archive ingestion (`bookmarks.json`) | Optional (Required for Bookmarks) |
@@ -127,11 +103,11 @@ haustus
 ```
 - **Arrow Keys (`Up` / `Down`)** or **`W` / `S`**: Move selection.
 - **Single Enter**: Confirm selection.
-- **Number / Hotkey Keys (`0` - `9`, `A` - `D`)**: Quick jump to `[A]` Clipboard Watcher, `[B]` Local Media Tools, `[C]` History & Retry Failed, `[D]` Subscriptions & Sync All, or numbered download/settings workflows.
+- **Number / Hotkey Keys (`0` - `9`, `A` - `F`)**: Quick jump to `[A]` Clipboard Watcher, `[B]` Local Media Tools, `[C]` History & Retry Failed (search, filter, prune), `[D]` Subscriptions & Sync All, `[E]` Download Presets, `[F]` System Doctor & Bug Report (`.zip`), or numbered download/settings workflows.
 - **`[H]` or `[?]`**: Open / close keyboard shortcuts help overlay.
 - **`[Esc]`**: Return to previous menu or abort prompt.
 
-> **New in 1.3.0:** Save favorite channels/playlists in **Subscriptions & Sync All (`D`)** to download only new items in one click, run concurrent downloads with **`--workers N`** (default `1`) and a multi-slot live dashboard, customize output naming via **Filename Templates** (e.g. `[Date] - [Creator] - [Title]`), inspect full live logs with **`[L]`**, and enjoy **public-first cookie fallback** with faster flat fetching and explicit failure reason codes.
+> **New in 1.4.0:** Reusable **Download Presets (`E` / `--preset`)**, upgraded **Subscriptions** with per-feed overrides, Edit UI, parallel discovery, and **`--sync-only`**, **Chapter Splitting (`--split-chapters` / Pre-Flight `[K]`)**, native **Instagram Stories & Highlights** interactive browser (photos + videos by `@username`, no link needed), **Session Health Check (`--check-sessions`)**, **Haustus Doctor** sanitized **`.zip`** support bundle (`F` / `--doctor-output`) with always-on rotating logs, **real-time FFmpeg merge progress bars**, **RF64 WAV (>4 GiB)** support, live Pre-Flight **estimated file size (`Est. Size`)**, faster startup & cached YouTube playlists, and built-in **`haustus update`**.
 
 ### 2. Common CLI Commands
 
@@ -185,10 +161,29 @@ haustus --reddit-subreddit "EarthPorn" --reddit-sort top --reddit-timeframe week
 haustus --spotify-playlist "https://open.spotify.com/playlist/..." --audio-quality 320
 ```
 
-#### Workstation Tools, Diagnostics & Dry-Run (1.2.0 - 1.3.0)
+#### Workstation Tools, Diagnostics & Dry-Run (1.2.0 - 1.4.0)
 ```bash
-# Run system diagnostics (Python, yt-dlp, FFmpeg, aria2c, Mutagen, writable paths)
+# Check PyPI and upgrade Haustus in place (v1.4.0+)
+haustus update
+haustus --update
+
+# Run system diagnostics and export sanitized .zip support bundle
 haustus --doctor
+haustus --doctor --doctor-output ./report.zip
+
+# Verify saved cookie session health across all 11 platforms
+haustus --check-sessions
+
+# List and apply reusable Download Presets
+haustus --preset-list
+haustus "https://www.youtube.com/watch?v=..." --preset music-flac
+
+# Split video or audio into separate files by embedded chapters
+haustus "https://www.youtube.com/watch?v=..." --split-chapters
+
+# Browse and download Instagram Stories or Highlights by @username (no link needed)
+haustus --instagram-stories @creator
+haustus --instagram-highlights @creator
 
 # Preview batch archive vs. pending status without downloading
 haustus -f links.txt --dry-run
@@ -209,6 +204,7 @@ haustus -f links.txt --workers 3 --template "[Date] - [Creator] - [Title]"
 haustus --sync-add "https://www.youtube.com/@channel" --sync-name "Favorite Channel"
 haustus --sync-list
 haustus --sync
+haustus --sync-only "Favorite Channel"
 haustus --sync-remove "Favorite Channel"
 ```
 
@@ -240,14 +236,20 @@ haustus --sync-remove "Favorite Channel"
 | | `--archive` | Force checking download history archive | None |
 | | `--no-archive` | Force ignoring download history archive | None |
 | | `--sponsorblock` | SponsorBlock removal mode (`sponsors_only`, `all_non_music`, `disabled`) | Config default |
-| | `--doctor` | Run system diagnostics and exit | `False` |
+| | `--split-chapters` | Split media into separate files by embedded chapters | `False` |
+| | `--preset` | Apply a built-in or custom download preset by ID or name | None |
+| | `--preset-list` | List saved download presets and exit | `False` |
+| `update` | `--update` | Check PyPI and upgrade Haustus to the latest release (`haustus update [--force]`) | `False` |
+| | `--doctor` | Run system diagnostics, export sanitized `.zip` support bundle, and exit | `False` |
+| | `--doctor-output` | Custom output directory or `.zip` file path for `--doctor` support bundle | None |
+| | `--check-sessions` | Verify saved cookie session health across all platforms and exit | `False` |
 | | `--dry-run` | Preview batch archive status without downloading | `False` |
 | | `--watch` | Launch interactive Clipboard Watcher queue | `False` |
 | | `--retry-failed` | Retry all failed URLs recorded in `failed_urls.txt` | `False` |
 | | `--debug` | Enable verbose debug logging to private `haustus.log` | `False` |
 | | `--saved` | Download all saved posts from authenticated Instagram account | `False` |
 | | `--instagram-stories` | Download active 24h Instagram Stories for username | None |
-| | `--instagram-highlights` | Download Instagram Story Highlights for username | None |
+| | `--instagram-highlights` | Download all Instagram Story Highlights for @username or a specific Highlight URL | None |
 | | `--instagram-reposts`| Download reposted posts and reels from Instagram account | `False` |
 | | `--instagram-json` | Path to Instagram data export JSON file | None |
 | | `--tiktok-saved` | Download favorite videos from authenticated TikTok account | `False` |
@@ -285,6 +287,7 @@ haustus --sync-remove "Favorite Channel"
 | | `--workers` | Concurrent video download workers (`1` - `8`; default from Settings) | `1` |
 | | `--template` | Custom filename template (e.g. `[Date] - [Creator] - [Title]`) | `[Title] [[ID]]` |
 | | `--sync` | Sync all enabled subscriptions (download only new items) | `False` |
+| | `--sync-only` | Sync a single saved subscription by ID, name, or URL | None |
 | | `--sync-add` | Add a channel, playlist, or profile URL to subscriptions | None |
 | | `--sync-name` | Optional display name for `--sync-add` | None |
 | | `--sync-list` | List saved subscriptions and exit | `False` |

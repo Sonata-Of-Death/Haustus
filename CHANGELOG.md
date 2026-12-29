@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-29
+
+### Added
+- **Native Instagram Stories & Highlights Browser (`core/urls.py`, `platforms/instagram_stories.py`, `features/profile.py`, `features/download_pipeline/dispatch.py`, `haustus.py`):** Browse and download active 24h Stories and all Highlights directly by `@username` without needing a link (plus direct Story/Highlight URL support), capturing both photos and videos at maximum resolution with an interactive A7 table/picker, per-highlight subfolders, public-first cookie fallback, archive deduplication, and audio extraction mode.
+- **Built-In Self-Updater (`core/updater.py`, `haustus.py`):** Added `haustus update [--force]` and `haustus --update` with automatic `pip` / `pipx` / `uv tool` detection, editable git checkout protection, cache clearing, and Windows binary lock handling. Updated the in-app `[UPDATE]` banner notice to show `haustus update`.
+- **Download Presets (`core/presets.py`, `features/presets.py`, `ui/quality.py`, `haustus.py`):** Added atomic `presets.json` storage with 5 built-in presets (`4k-archive`, `podcast-mp3`, `music-flac`, `data-saver`, `shorts-fast`), interactive CRUD menu `[E]`, Pre-Flight `[P]` selector, and `--preset` / `--preset-list` CLI flags.
+- **Haustus Doctor Sanitized ZIP Bundle & Always-On Rotating Logs (`core/doctor.py`, `features/doctor.py`, `core/logging_utils.py`, `haustus.py`):** Added standard-library `.zip` support bundle export (`summary.txt`, `diagnostics.json`, `config_sanitized.json`, redacted rotating logs, and failed URL ledgers) via Main Menu `[F]` and `--doctor` / `--doctor-output`. Enabled always-on rotating `INFO` logs (`backupCount=2`, up to 6 MB), an idempotent `sys.excepthook` crash logger, and automatic failure logging.
+- **Real-Time FFmpeg Merge Progress (`ui/live_dashboard/ffmpeg_progress.py`, `ui/live_dashboard/`):** Added live FFmpeg merge and conversion progress tracking. Single-item downloads update both top and side progress bars; multi-item batches update only the worker slot bar so the overall `BATCH` bar stays accurate.
+- **Chapter Splitting & History Browser Upgrades (`core/ytdl_format.py`, `core/archive_store/ledger.py`, `features/history_browser.py`):** Added `--split-chapters` (and Pre-Flight `[K]`) plus interactive History Browser search, platform/status filtering, missing-entry pruning, and failed URL clearing.
+- **Session Health Check (`core/cookie_store/`, `features/settings_menu/`, `haustus.py`):** Added concurrent cookie health verification across all 11 platforms with `--check-sessions`.
+- **A7 Architecture Diagrams (`assets/architecture-dark.svg`, `assets/architecture-light.svg`):** Replaced the README ASCII architecture diagram with adaptive dark/light A7 SVG diagrams.
+
+### Changed & Improved
+- **Modular Core Packages (`core/archive_store/`, `features/settings_menu/`, `ui/live_dashboard/`):** Decomposed `core/archive.py`, `features/settings.py`, and `ui/dashboard.py` into focused modular packages.
+- **Startup, Probing & YouTube Playlist Speedups (`haustus.py`, `core/media.py`, `ui/quality.py`, `platforms/youtube.py`):** Deferred CLI and feature imports, lazy-loaded `MediaMaestro` and FFmpeg discovery, cached single-media probes with `noplaylist`, and added `ytInitialData` parsing with disk caching and async prefetch for YouTube playlists.
+- **Upgraded Subscriptions (`core/subscriptions.py`, `features/subscriptions.py`, `haustus.py`):** Added per-feed quality/template/preset/`date_after` overrides, Edit Subscription submenu, parallel flat feed discovery, and `--sync-only`.
+- **Per-User Persistent Configuration (`core/config.py`, `haustus.py`):** Moved `config.json` into the private per-user state directory with one-time legacy CWD migration, enforced `CLI > preset > config > fallback` priority, and kept CLI `--speed-limit` non-mutating.
+- **RF64 WAV Support (>4 GiB) (`core/ytdl_format.py`, `core/media.py`, `platforms/spotify.py`):** Enabled FFmpeg `-rf64 auto` so uncompressed PCM WAV files exceeding the 4 GiB RIFF header limit (~6h 12m at 48 kHz 16-bit stereo) write valid 64-bit RF64 WAV headers with zero lossy conversion.
+
+### Fixed
+- **Pre-Flight Per-Download Edits & Estimated Size (`ui/quality.py`, `ui/components.py`, `ui/theme.py`):** Drained stale input buffers, fixed POSIX bare-Esc hangs, clamped right-hand panel width, kept Pre-Flight folder edits non-mutating, preserved values on Esc, added a probe spinner, labeled lossless WAV/FLAC properly, and displayed dynamic `Est. Size` for video, audio, and clipped ranges.
+- **Platform Handlers & Media Hygiene (`platforms/`, `core/archive_store/media_io.py`, `core/ytdl_format.py`):** Preserved SponsorBlock, chapter splitting, and subtitle embedders in `merge_extra_postprocessors()`, fixed creator target directory resolution, added WAV tagging and skipped unsupported `EmbedThumbnail` on `.wav`, scoped TikTok `Referer` headers with speed pacing, closed `requests.Session` instances via context managers, and fixed SoundCloud/Spotify saved audio modes.
+
 ## [1.3.0] - 2026-12-24
 
 ### Added
