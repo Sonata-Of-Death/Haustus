@@ -2,6 +2,7 @@
 import os
 import re
 import sys
+import time
 from datetime import datetime, timedelta
 
 import yt_dlp
@@ -355,6 +356,8 @@ def choose_bulk_quality() -> tuple[str, str, str, str]:
     return "video", chosen, "mp3", "192"
 
 _PREFETCHED_INFO_CACHE: dict[str, dict] = {}
+_PROBE_CACHE: dict[str, tuple[float, dict]] = {}
+_PROBE_CACHE_TTL = 300.0
 
 
 def pop_prefetched_info(url: str) -> dict | None:
@@ -363,13 +366,21 @@ def pop_prefetched_info(url: str) -> dict | None:
 
 
 def _probe_single_media_info(url: str, platform_key: str | None, cookie_file: str | None) -> dict | None:
-    """Probe single media metadata using public-first anonymous attempt with silent cookie fallback."""
+    """Probe single media metadata using fast TTL cache and public-first fallback."""
+    cache_key = f"{url}|{cookie_file or ''}"
+    cached = _PROBE_CACHE.get(cache_key)
+    if cached and (time.monotonic() - cached[0]) < _PROBE_CACHE_TTL:
+        return cached[1]
+
     policy = config_mgr.get_cookie_policy()
     is_yt = any(k in url.lower() for k in ("youtube.com", "youtu.be"))
     base_opts: dict = {
         "quiet": True,
         "no_warnings": True,
         "skip_download": True,
+        "noplaylist": True,
+        "socket_timeout": 10,
+        "extractor_retries": 1,
     }
     if is_yt:
         base_opts["remote_components"] = ["ejs:github"]
@@ -382,26 +393,31 @@ def _probe_single_media_info(url: str, platform_key: str | None, cookie_file: st
         with yt_dlp.YoutubeDL(opts) as ydl:
             return ydl.extract_info(url, download=False)
 
+    def _store(res: dict | None) -> dict | None:
+        if res:
+            _PROBE_CACHE[cache_key] = (time.monotonic(), res)
+        return res
+
     if cookie_file and policy == "always_use_cookies":
         try:
-            return _run_probe(cookie_file)
+            return _store(_run_probe(cookie_file))
         except Exception:
             try:
-                return _run_probe(None)
+                return _store(_run_probe(None))
             except Exception:
                 return None
 
     try:
         info = _run_probe(None)
         if info:
-            return info
+            return _store(info)
     except Exception:
         pass
 
     fallback_c = cookie_file or (config_mgr.get_effective_cookie_file(platform_key) if platform_key else None)
     if fallback_c and os.path.isfile(fallback_c):
         try:
-            return _run_probe(fallback_c)
+            return _store(_run_probe(fallback_c))
         except Exception:
             pass
     return None
