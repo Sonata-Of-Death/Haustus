@@ -24,6 +24,7 @@ from ui.theme import (
     PLATFORMS_REGISTRY,
     config_mgr,
     console,
+    drain_input_buffer,
     get_key,
     get_last_session_logs,
     init_windows_terminal,
@@ -154,6 +155,7 @@ def select_menu(
         footer_keys = f"[Up/Down] Move [Enter] Open {jump_hint}{filt_hint} [H/?] Help [Esc] Back [Q] Quit"
 
     try:
+        drain_input_buffer()
         sys.stdout.write("\033[?25l")
         sys.stdout.flush()
 
@@ -205,6 +207,8 @@ def select_menu(
             active_it = visible_items[cur_idx] if visible_items else None
             if details_generator and active_it:
                 det_panel = details_generator(active_it)
+                if not is_narrow and isinstance(det_panel, Panel) and det_panel.width is None:
+                    det_panel.width = det_w
             elif active_it and show_details:
                 det_table = Table.grid(expand=True, padding=(0, 0))
                 det_table.add_column(ratio=1)
@@ -517,6 +521,7 @@ def interactive_confirm(question: str, default: bool = True) -> bool:
     last_lines = 0
 
     try:
+        drain_input_buffer()
         sys.stdout.write("\033[?25l")
         sys.stdout.flush()
 
@@ -749,6 +754,7 @@ def ask_input(prompt_text: str, default: str = "") -> str | None:
     else:
         console.print(f"{prompt_text}: ", end="")
     sys.stdout.flush()
+    drain_input_buffer()
 
     buf: list[str] = []
     if sys.platform == "win32":

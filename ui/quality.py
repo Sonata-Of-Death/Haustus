@@ -22,7 +22,16 @@ from core.constants import (
 )
 from core.instances import config_mgr
 from ui.components import MenuItem, ask_input, interactive_confirm, interactive_select, select_menu, show_help_overlay
-from ui.theme import BOX_STYLES, console, get_key, init_windows_terminal, normalize_hotkey_char, render_screen
+from ui.theme import (
+    BOX_STYLES,
+    clear_terminal,
+    console,
+    drain_input_buffer,
+    get_key,
+    init_windows_terminal,
+    normalize_hotkey_char,
+    render_screen,
+)
 
 
 def parse_time_range(range_str: str) -> tuple[float, float] | None:
@@ -59,19 +68,156 @@ def parse_time_range(range_str: str) -> tuple[float, float] | None:
         return None
     return (start_s, end_s)
 
-def prompt_time_range(current_range: str = None) -> str | None:
+def prompt_time_range(current_range: str | None = None) -> str | None:
     """Prompt the user for an optional time-range clip (e.g. 01:20-03:45)."""
     console.print("[bold cyan][CLIP] Time-Range Clipping (Partial Video/Audio Download)[/bold cyan]")
-    console.print("[dim]Examples: 01:20-03:45  |  00:05:00-00:10:30  |  30-90  |  Leave empty for full media[/dim]")
-    raw = ask_input("[bold yellow]Enter time range (start-end) or press Enter for full media[/bold yellow]", default=current_range or "")
-    if not raw or not raw.strip():
+    console.print("[dim]Examples: 01:20-03:45  |  00:05:00-00:10:30  |  30-90  |  Type 'clear' for full media  |  Esc to keep current[/dim]")
+    raw = ask_input("[bold yellow]Enter time range (start-end)[/bold yellow]", default=current_range or "")
+    if raw is None:
+        return current_range
+    cleaned = raw.strip()
+    if not cleaned or cleaned.lower() in ("clear", "none", "full"):
         return None
-    parsed = parse_time_range(raw.strip())
+    parsed = parse_time_range(cleaned)
     if not parsed:
-        console.print("[bold red][-] Invalid time range format. Keeping full media download.[/bold red]")
-        return None
-    console.print(f"[bold green][OK] Clip range active:[/bold green] [bold cyan]{raw.strip()} ({parsed[0]:.0f}s -> {parsed[1]:.0f}s)[/bold cyan]")
-    return raw.strip()
+        console.print("[bold red][-] Invalid time range format. Keeping previous clip setting.[/bold red]")
+        return current_range
+    console.print(f"[bold green][OK] Clip range active:[/bold green] [bold cyan]{cleaned} ({parsed[0]:.0f}s -> {parsed[1]:.0f}s)[/bold cyan]")
+    return cleaned
+
+
+def format_audio_quality_label(audio_format: str, audio_quality: str | None) -> str:
+    """Format human-readable audio format/quality label without misleading bitrate on lossless formats."""
+    fmt = str(audio_format or "mp3").strip().lower()
+    if fmt in ("flac", "wav"):
+        return f"{fmt.upper()} (Lossless)"
+    aq = str(audio_quality or "192").strip().lower()
+    if aq == "best":
+        return f"{fmt.upper()} @ Best"
+    if aq.isdigit():
+        return f"{fmt.upper()} @ {aq}k"
+    return f"{fmt.upper()} @ {aq}" if aq else fmt.upper()
+
+
+def _format_bytes_size(total_bytes: float) -> str:
+    """Format byte count into a compact approximate human-readable string."""
+    if total_bytes <= 0:
+        return "Unknown"
+    if total_bytes < 1024 * 1024:
+        return f"~{max(1, int(round(total_bytes / 1024)))} KB"
+    mb = total_bytes / (1024 * 1024)
+    if mb >= 1024:
+        return f"~{mb / 1024:.2f} GB"
+    return f"~{mb:.1f} MB"
+
+
+def _format_duration_label(duration: float | None) -> str:
+    if not duration or duration <= 0:
+        return ""
+    mins, secs = divmod(int(duration), 60)
+    hrs, mins = divmod(mins, 60)
+    return f"{hrs:02d}:{mins:02d}:{secs:02d}" if hrs > 0 else f"{mins:02d}:{secs:02d}"
+
+
+def _parse_video_height_cap(video_quality: str | None) -> int | None:
+    clean_q = str(video_quality or "").strip().lower()
+    aliases = {"4k": 2160, "2160p": 2160, "2k": 1440, "1440p": 1440, "1080p": 1080, "fhd": 1080, "720p": 720, "hd": 720, "480p": 480, "sd": 480, "360p": 360, "low": 360}
+    if clean_q in aliases:
+        return aliases[clean_q]
+    if clean_q.isdigit():
+        return int(clean_q)
+    return None
+
+
+def _estimate_stream_bytes(fmt: dict, duration: float) -> float:
+    size = float(fmt.get("filesize") or fmt.get("filesize_approx") or 0)
+    if size > 0:
+        return size
+    rate_kbps = float(fmt.get("tbr") or fmt.get("vbr") or fmt.get("abr") or 0)
+    if rate_kbps > 0 and duration > 0:
+        return (rate_kbps * 1000.0 / 8.0) * duration
+    return 0.0
+
+
+def _pick_best_audio_stream(formats: list, duration: float) -> tuple[float, float]:
+    best_audio_bytes = 0.0
+    best_asr = 48000.0
+    for f in formats:
+        if not isinstance(f, dict):
+            continue
+        vcodec = f.get("vcodec")
+        acodec = f.get("acodec")
+        if (not vcodec or vcodec == "none") and acodec and acodec != "none":
+            b = _estimate_stream_bytes(f, duration)
+            if b > best_audio_bytes:
+                best_audio_bytes = b
+            asr = float(f.get("asr") or 0)
+            if asr > best_asr:
+                best_asr = asr
+    return best_audio_bytes, best_asr
+
+
+def estimate_download_size(
+    info: dict | None,
+    mode: str,
+    video_quality: str,
+    audio_format: str,
+    audio_quality: str,
+    clip_range: str | None = None,
+) -> str:
+    """Estimate output file size from yt-dlp metadata for both video and audio targets."""
+    if not info or info.get("is_live"):
+        return "Unknown"
+
+    full_dur = float(info.get("duration") or 0)
+    eff_dur = full_dur
+    clip_ratio = 1.0
+    if clip_range:
+        parsed_clip = parse_time_range(clip_range)
+        if parsed_clip:
+            eff_dur = parsed_clip[1] - parsed_clip[0]
+            if full_dur > 0:
+                clip_ratio = min(1.0, eff_dur / full_dur)
+
+    formats = info.get("formats") or []
+    best_audio_bytes, best_asr = _pick_best_audio_stream(formats, full_dur)
+
+    if str(mode).lower() == "audio":
+        fmt = str(audio_format or "mp3").strip().lower()
+        aq = str(audio_quality or "192").strip().lower()
+        if fmt == "wav" and eff_dur > 0:
+            est = best_asr * 2 * 2 * eff_dur
+        elif fmt == "flac" and eff_dur > 0:
+            est = best_asr * 2 * 2 * 0.58 * eff_dur
+        elif aq.isdigit() and eff_dur > 0:
+            est = (int(aq) * 1000.0 / 8.0) * eff_dur
+        else:
+            est = best_audio_bytes * clip_ratio
+        return _format_bytes_size(est)
+
+    cap = _parse_video_height_cap(video_quality)
+    candidates: list[tuple[int, float, dict]] = []
+    for f in formats:
+        if not isinstance(f, dict):
+            continue
+        vcodec = f.get("vcodec")
+        if not vcodec or vcodec == "none":
+            continue
+        h = int(f.get("height") or 0)
+        if cap is not None and h > cap:
+            continue
+        candidates.append((h, _estimate_stream_bytes(f, full_dur), f))
+
+    if candidates:
+        candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        _, vid_bytes, chosen_v = candidates[0]
+        total = vid_bytes
+        if chosen_v.get("acodec") in (None, "none"):
+            total += best_audio_bytes
+        return _format_bytes_size(total * clip_ratio)
+
+    fallback_sz = float(info.get("filesize") or info.get("filesize_approx") or 0)
+    return _format_bytes_size(fallback_sz * clip_ratio)
 
 def estimate_height_size_mb(formats_info: list, height: int, duration: float | None = None) -> str:
     """Estimate file size in MB for a given video height from yt-dlp formats list."""
@@ -148,8 +294,14 @@ def render_media_preview_card(info: dict, url: str = "", platform_name: str = "M
         padding=(0, 1)
     )
 
-def choose_audio_quality(default_format: str = "mp3", default_quality: str = "192") -> tuple[str, str]:
+def choose_audio_quality(
+    default_format: str | None = None,
+    default_quality: str | None = None,
+    allow_cancel: bool = False,
+) -> tuple[str, str] | None:
     init_windows_terminal()
+    eff_fmt = (default_format or config_mgr.get_default_audio_format() or "mp3").lower()
+    eff_qual = str(default_quality or config_mgr.get_default_audio_quality() or "192")
     bitrate_options = [
         ("320", "320 kbps", "Ultra high"),
         ("256", "256 kbps", "Very high"),
@@ -168,24 +320,25 @@ def choose_audio_quality(default_format: str = "mp3", default_quality: str = "19
 
     b_idx = 2
     for i, (b_val, _, _) in enumerate(bitrate_options):
-        if b_val == default_quality:
+        if b_val == eff_qual:
             b_idx = i
             break
 
     f_idx = 0
     for i, (f_val, _, _) in enumerate(format_options):
-        if f_val == default_format.lower():
+        if f_val == eff_fmt:
             f_idx = i
             break
 
     if not sys.stdin.isatty():
         return bitrate_options[b_idx][0], format_options[f_idx][0]
 
-    bitrate_active = True
+    bitrate_active = format_options[f_idx][0] not in ("flac", "wav")
     last_lines = 0
     footer_keys = "[Tab] Switch column [Up/Down] Move [Enter] Start [H/?] Help [Esc] Back"
 
     try:
+        drain_input_buffer()
         sys.stdout.write("\033[?25l")
         sys.stdout.flush()
 
@@ -301,18 +454,20 @@ def choose_audio_quality(default_format: str = "mp3", default_quality: str = "19
                     sys.stdout.flush()
                 chosen_b = bitrate_options[b_idx][0]
                 chosen_f = format_options[f_idx][0]
-                console.print(f"[bold green][OK] Configured Audio Target:[/bold green] [bold cyan]{chosen_f.upper()} @ {chosen_b if chosen_b != 'best' else 'Source Native'} kbps[/bold cyan]\n")
+                console.print(f"[bold green][OK] Configured Audio Target:[/bold green] [bold cyan]{format_audio_quality_label(chosen_f, chosen_b)}[/bold cyan]\n")
                 return chosen_b, chosen_f
             elif key in ("esc", "q", "Q"):
                 if last_lines > 0:
                     sys.stdout.write(f"\033[{last_lines}F\033[0J")
                     sys.stdout.flush()
-                return default_quality, default_format
+                if allow_cancel:
+                    return None
+                return eff_qual, eff_fmt
     finally:
         sys.stdout.write("\033[?25h")
         sys.stdout.flush()
 
-def choose_bulk_quality() -> tuple[str, str, str, str]:
+def choose_bulk_quality(allow_cancel: bool = False) -> tuple[str, str, str, str] | None:
     options = [
         MenuItem("1", "Best Available [Default]", "Native Max (4K/1080p) - Highest visual fidelity", value="best"),
         MenuItem("2", "1080p Full HD", "Capped at 1080p - Crisp without large 4K file sizes", value="1080"),
@@ -344,12 +499,17 @@ def choose_bulk_quality() -> tuple[str, str, str, str]:
         footer_keys="[Up/Down] Move [Enter] Confirm [1-6] Jump [Esc] Back"
     )
 
-    if chosen == "audio":
-        aq, af = choose_audio_quality()
-        return "audio", "best", af, aq
-
     if chosen in ("cancel", "back", "0") or not chosen:
+        if allow_cancel:
+            return None
         chosen = "best"
+
+    if chosen == "audio":
+        audio_res = choose_audio_quality(allow_cancel=allow_cancel)
+        if audio_res is None:
+            return None
+        aq, af = audio_res
+        return "audio", "best", af, aq
 
     label = "Best Available" if chosen == "best" else f"{chosen}p"
     console.print(f"[bold green][OK] Bulk video quality applied to all items:[/bold green] [bold cyan]{label}[/bold cyan]\n")
@@ -423,16 +583,26 @@ def _probe_single_media_info(url: str, platform_key: str | None, cookie_file: st
     return None
 
 
-def choose_single_video_quality(url: str, cookie_file: str = None) -> tuple[str, str, str, str]:
+def choose_single_video_quality(
+    url: str,
+    cookie_file: str | None = None,
+    allow_cancel: bool = False,
+) -> tuple[str, str, str, str] | None:
     low_url = url.lower()
     if "soundcloud.com" in low_url or "snd.sc" in low_url:
         console.print("[bold yellow][AUDIO] SoundCloud audio track detected.[/bold yellow]")
-        aq, af = choose_audio_quality()
+        audio_res = choose_audio_quality(allow_cancel=allow_cancel)
+        if audio_res is None:
+            return None
+        aq, af = audio_res
         return "audio", "best", af, aq
 
     if "spotify.com" in low_url or low_url.startswith("spotify:"):
         console.print("[bold green][SPOTIFY] Spotify audio track/collection detected.[/bold green]")
-        aq, af = choose_audio_quality()
+        audio_res = choose_audio_quality(allow_cancel=allow_cancel)
+        if audio_res is None:
+            return None
+        aq, af = audio_res
         return "audio", "best", af, aq
 
     video_title = None
@@ -442,7 +612,6 @@ def choose_single_video_quality(url: str, cookie_file: str = None) -> tuple[str,
     duration_str = "-"
     upload_date_str = "-"
     formats_info: list = []
-    extracted_info = None
 
     platform_key = None
     for p in PLATFORMS_REGISTRY:
@@ -456,26 +625,28 @@ def choose_single_video_quality(url: str, cookie_file: str = None) -> tuple[str,
         platform_key = "youtube"
 
     try:
-        info = _probe_single_media_info(url, platform_key, cookie_file)
+        info = _PREFETCHED_INFO_CACHE.get(url)
+        if not info:
+            if sys.stdout.isatty():
+                with console.status(f"[bold {A7_SIGNAL}][*] Inspecting media formats & sizes...[/bold {A7_SIGNAL}]"):
+                    info = _probe_single_media_info(url, platform_key, cookie_file)
+            else:
+                info = _probe_single_media_info(url, platform_key, cookie_file)
+            drain_input_buffer()
         if info:
-            extracted_info = info
             _PREFETCHED_INFO_CACHE[url] = info
             video_title = info.get("title")
             uploader = info.get("uploader") or info.get("channel")
             dur = info.get("duration")
             if dur:
                 duration_val = dur
-                mins, secs = divmod(int(dur), 60)
-                duration_str = f"{mins:02d}:{secs:02d}"
+                duration_str = _format_duration_label(dur) or "-"
             u_date = info.get("upload_date")
             if u_date and len(u_date) == 8:
                 upload_date_str = f"{u_date[:4]}-{u_date[4:6]}-{u_date[6:]}"
             formats_info = info.get("formats") or []
     except Exception:
         pass
-
-    if extracted_info:
-        console.print(render_media_preview_card(extracted_info, url=url, platform_name=platform_name))
 
     standard_heights = [2160, 1440, 1080, 720, 480, 360]
     height_labels = {
@@ -546,19 +717,24 @@ def choose_single_video_quality(url: str, cookie_file: str = None) -> tuple[str,
     )
 
     if chosen_val == "cancel" or not chosen_val:
+        if allow_cancel:
+            return None
         mode, chosen = "video", "best"
     else:
         mode, chosen = chosen_val
 
     if mode == "audio":
-        aq, af = choose_audio_quality()
+        audio_res = choose_audio_quality(allow_cancel=allow_cancel)
+        if audio_res is None:
+            return None
+        aq, af = audio_res
         return "audio", "best", af, aq
 
     label = "Best Available" if chosen == "best" else f"{chosen}p"
     console.print(f"[bold green][OK] Selected video quality:[/bold green] [bold cyan]{label}[/bold cyan]\n")
     return "video", chosen, "mp3", "192"
 
-def prompt_smart_filters() -> dict | None:
+def prompt_smart_filters(current_filters: dict | None = None) -> dict | None:
     """Prompt the user for optional smart filters (Date, Duration, Item Count)."""
     filter_choice = interactive_select(
         "SMART FILTERS FOR PLAYLISTS & PROFILES",
@@ -569,8 +745,10 @@ def prompt_smart_filters() -> dict | None:
         default_index=0,
         border_style="cyan"
     )
-    if filter_choice in ("none", "cancel", "0", "back"):
+    if filter_choice == "none":
         return None
+    if filter_choice in ("cancel", "0", "back") or filter_choice is None:
+        return current_filters
 
     filters: dict[str, object] = {}
 
@@ -691,18 +869,22 @@ def resolve_embed_metadata() -> bool:
     )
     return bool(choice) if choice is not None else True
 
-def resolve_output_dir(prompt_override: bool = False) -> str | None:
+def resolve_output_dir(prompt_override: bool = False, save_prompt: bool = True) -> str | None:
     """Determine destination output directory."""
     default_dir = config_mgr.get_default_output_dir()
     os.makedirs(default_dir, exist_ok=True)
     saved_dirs = config_mgr.get_output_dirs()
 
-    if len(saved_dirs) > 1 and not config_mgr.data.get("default_output_dir"):
+    if len(saved_dirs) > 1 and (prompt_override or not config_mgr.data.get("default_output_dir")):
         opts = []
         for i, d in enumerate(saved_dirs, 1):
             opts.append({"key": assign_menu_hotkey(i), "title": os.path.basename(d) or d, "desc": d, "value": d})
         opts.append({"key": assign_menu_hotkey(len(opts) + 1), "title": "[CUSTOM] Enter New Folder Path", "desc": "Specify another directory", "value": "custom"})
+        if prompt_override:
+            opts.append({"key": "0", "title": "[CANCEL] Keep Current", "desc": "Return without changing folder", "value": "cancel"})
         sel = interactive_select("SELECT DOWNLOAD DESTINATION DIRECTORY", opts, default_index=0, border_style="cyan")
+        if sel in ("cancel", "0", None):
+            return None
         if sel != "custom":
             return sel
 
@@ -716,7 +898,7 @@ def resolve_output_dir(prompt_override: bool = False) -> str | None:
     norm_chosen = os.path.abspath(chosen)
     os.makedirs(norm_chosen, exist_ok=True)
 
-    if norm_chosen != default_dir and norm_chosen not in saved_dirs:
+    if save_prompt and norm_chosen != default_dir and norm_chosen not in saved_dirs:
         if interactive_confirm(f"Save '{norm_chosen}' for future quick selection?", default=True):
             set_def = interactive_confirm("Set this folder as your primary default?", default=False)
             config_mgr.add_output_dir(norm_chosen, set_as_default=set_def)
@@ -787,9 +969,13 @@ def resolve_quality_settings(mode_override: str = None) -> tuple[str, str, str, 
 
     if mode == "audio":
         if not a_qual or not a_fmt:
-            prompt_q, prompt_f = choose_audio_quality()
-            a_qual = a_qual or prompt_q
-            a_fmt = a_fmt or prompt_f
+            audio_res = choose_audio_quality()
+            if audio_res is not None:
+                prompt_q, prompt_f = audio_res
+                a_qual = a_qual or prompt_q
+                a_fmt = a_fmt or prompt_f
+        a_fmt = a_fmt or "mp3"
+        a_qual = a_qual or "192"
         v_qual = "best"
     else:
         if not v_qual:
@@ -810,23 +996,36 @@ def resolve_quality_settings(mode_override: str = None) -> tuple[str, str, str, 
 
     return (mode, v_qual, a_fmt, a_qual)
 
+def _shorten_path_label(path: str, max_len: int = 28) -> str:
+    if len(path) <= max_len:
+        return path
+    return "..." + path[-(max_len - 3):]
+
+
 def run_preflight_screen(
     target_label: str,
     platform: str = "auto",
     is_single: bool = False,
-    single_url: str = None,
-    cookie_file: str = None,
-    default_mode: str = None,
+    single_url: str | None = None,
+    cookie_file: str | None = None,
+    default_mode: str | None = None,
+    initial_video_quality: str | None = None,
+    initial_audio_format: str | None = None,
+    initial_audio_quality: str | None = None,
+    initial_embed_metadata: bool | None = None,
 ) -> dict | None:
     """Display pre-flight inspection and confirmation screen."""
     out_dir = config_mgr.get_default_output_dir()
     os.makedirs(out_dir, exist_ok=True)
     mode = default_mode or config_mgr.get_default_mode() or "video"
-    v_qual = config_mgr.get_default_video_quality() or "best"
-    a_fmt = config_mgr.get_default_audio_format() or "mp3"
-    a_qual = config_mgr.get_default_audio_quality() or "192"
-    embed_pref = config_mgr.get_default_embed_metadata()
-    embed_meta = False if embed_pref in (False, "always_no", "no") else True
+    v_qual = initial_video_quality or config_mgr.get_default_video_quality() or "best"
+    a_fmt = initial_audio_format or config_mgr.get_default_audio_format() or "mp3"
+    a_qual = initial_audio_quality or config_mgr.get_default_audio_quality() or "192"
+    if initial_embed_metadata is not None:
+        embed_meta = bool(initial_embed_metadata)
+    else:
+        embed_pref = config_mgr.get_default_embed_metadata()
+        embed_meta = False if embed_pref in (False, "always_no", "no") else True
     smart_filters = None
     clip_range = None
     subtitles = False
@@ -834,6 +1033,7 @@ def run_preflight_screen(
     normalize = False
     sponsorblock = None
     filename_template = None
+    organize_mode: str | None = None
     active_preset = None
     workers = config_mgr.get_default_workers()
 
@@ -852,13 +1052,50 @@ def run_preflight_screen(
             "normalize": normalize,
             "sponsorblock": sponsorblock,
             "filename_template": filename_template,
+            "organize_mode": organize_mode,
             "workers": workers,
         }
 
+    prefetched_info: dict | None = None
+    if is_single and single_url:
+        prefetched_info = _PREFETCHED_INFO_CACHE.get(single_url)
+        if not prefetched_info:
+            plat_key = platform if platform != "auto" else None
+            try:
+                with console.status(f"[bold {A7_SIGNAL}][*] Inspecting media metadata & file size...[/bold {A7_SIGNAL}]"):
+                    prefetched_info = _probe_single_media_info(single_url, plat_key, cookie_file)
+                if prefetched_info:
+                    _PREFETCHED_INFO_CACHE[single_url] = prefetched_info
+            except Exception:
+                prefetched_info = None
+            drain_input_buffer()
+
+    focus_value = "start"
+    worker_cycle = (1, 2, 3, 4, 6, 8)
+    footer_keys = (
+        "[Enter] Select  [P] Preset  [F] Folder  [Q] Quality  [M] Meta  [C] Clip  [T] Subs  [K] Chapters  [Esc] Cancel"
+        if is_single
+        else "[Enter] Select  [P] Preset  [F] Folder  [Q] Quality  [S] Filters  [W] Workers  [M] Meta  [C] Clip  [T] Subs  [K] Chapters  [Esc] Cancel"
+    )
+
     while True:
-        q_summary = f"Audio ({a_fmt.upper()} @ {a_qual}k)" if mode == "audio" else (
+        clear_terminal()
+        q_summary = f"Audio ({format_audio_quality_label(a_fmt, a_qual)})" if mode == "audio" else (
             "Video (Best Available / 4K)" if v_qual == "best" else f"Video ({v_qual}p Max)"
         )
+        est_size_str = ""
+        if is_single:
+            est_size_str = estimate_download_size(
+                prefetched_info, mode, v_qual, a_fmt, a_qual, clip_range=clip_range
+            )
+            dur_lbl = _format_duration_label(prefetched_info.get("duration") if prefetched_info else None)
+            if clip_range:
+                parsed_c = parse_time_range(clip_range)
+                if parsed_c:
+                    dur_lbl = _format_duration_label(parsed_c[1] - parsed_c[0])
+            if dur_lbl and est_size_str != "Unknown":
+                est_size_str = f"{est_size_str} ({dur_lbl})"
+
         filt_summary = "None (All Items)"
         if smart_filters:
             parts = []
@@ -876,12 +1113,13 @@ def run_preflight_screen(
         sub_summary = "Enabled (.srt / .vtt)" if subtitles else "Off"
         chapters_summary = "Enabled (FFmpegSplitChapters)" if split_chapters else "Off"
         preset_summary = active_preset or "None (Custom)"
+        dir_label = _shorten_path_label(out_dir, max_len=28)
 
         items = [
             MenuItem("1", "[START DOWNLOAD NOW]", f"Launch download for {target_label}", group="READY", value="start"),
             MenuItem("P", f"Preset:    {preset_summary}", "Apply a saved download profile / preset [P]", group="PRE-FLIGHT CONFIGURATION", value="preset"),
-            MenuItem("F", f"Folder:    {out_dir}", "Change destination folder [F]", group="PRE-FLIGHT CONFIGURATION", value="folder"),
-            MenuItem("Q", f"Quality:   {q_summary}", "Change video resolution or audio bitrate [Q]", group="PRE-FLIGHT CONFIGURATION", value="quality"),
+            MenuItem("F", f"Folder:    {dir_label}", f"Change destination folder ({out_dir}) [F]", group="PRE-FLIGHT CONFIGURATION", value="folder"),
+            MenuItem("Q", f"Quality:   {q_summary}", "Change video resolution or audio format [Q]", group="PRE-FLIGHT CONFIGURATION", value="quality"),
             MenuItem("M", f"Metadata:  {meta_summary}", "Toggle cover art & tag embedding [M]", group="PRE-FLIGHT CONFIGURATION", value="metadata"),
             MenuItem("C", f"Clip:      {clip_summary}", "Download a specific time range (e.g. 01:20-03:45) [C]", group="PRE-FLIGHT CONFIGURATION", value="clip"),
             MenuItem("T", f"Subtitles: {sub_summary}", "Toggle downloading/embedding subtitles (.srt/.vtt) [T]", group="PRE-FLIGHT CONFIGURATION", value="subtitles"),
@@ -889,8 +1127,10 @@ def run_preflight_screen(
         ]
         if not is_single:
             items.insert(3, MenuItem("S", f"Filters:   {filt_summary}", "Configure Date, Duration, or Count limits [S]", group="PRE-FLIGHT CONFIGURATION", value="filters"))
-            items.insert(4, MenuItem("W", f"Workers:   {workers} concurrent", "Cycle parallel downloads 1 -> 2 -> 3 -> 4 [W]", group="PRE-FLIGHT CONFIGURATION", value="workers"))
+            items.insert(4, MenuItem("W", f"Workers:   {workers} concurrent", "Cycle parallel downloads 1 -> 2 -> 3 -> 4 -> 6 -> 8 [W]", group="PRE-FLIGHT CONFIGURATION", value="workers"))
         items.append(MenuItem("0", "Cancel", "Return to previous menu", group="SYSTEM", danger=True, value="cancel"))
+
+        def_idx = next((i for i, it in enumerate(items) if it.value == focus_value), 0)
 
         def _preflight_details(active_item: MenuItem):
             t = Table.grid(expand=True, padding=(0, 1))
@@ -900,6 +1140,9 @@ def run_preflight_screen(
             t.add_row("Platform", Text(str(platform).upper(), style=f"{A7_BRASS}"))
             t.add_row("Folder", Text(os.path.basename(out_dir) or out_dir, style=f"bold {A7_OK}"))
             t.add_row("Quality", Text(q_summary, style=f"bold {A7_SIGNAL}"))
+            if is_single:
+                size_style = f"bold {A7_BRASS}" if est_size_str != "Unknown" else f"dim {A7_MUTED}"
+                t.add_row("Est. Size", Text(est_size_str, style=size_style))
             if not is_single:
                 t.add_row("Filters", Text(filt_summary, style=f"{A7_BRASS}"))
                 t.add_row("Workers", Text(f"{workers} concurrent", style=f"bold {A7_SIGNAL}" if workers > 1 else f"{A7_TEXT}"))
@@ -913,14 +1156,15 @@ def run_preflight_screen(
             title="UNIFIED PRE-FLIGHT CHECK",
             items=items,
             breadcrumb=f"{target_label[:28]}  >  Pre-Flight",
-            default_index=0,
+            default_index=def_idx,
             details_generator=_preflight_details,
-            footer_keys="[Enter] Start  [F] Folder  [Q] Quality  [S] Filters  [M] Meta  [C] Clip  [T] Subs  [H/?] Help  [Esc] Cancel"
+            footer_keys=footer_keys,
         )
 
         if choice in ("cancel", "0", None):
             return None
-        elif choice == "start":
+        focus_value = str(choice)
+        if choice == "start":
             return {
                 "output_dir": out_dir,
                 "mode": mode,
@@ -935,11 +1179,13 @@ def run_preflight_screen(
                 "normalize": normalize,
                 "sponsorblock": sponsorblock,
                 "filename_template": filename_template,
+                "organize_mode": organize_mode,
                 "workers": workers,
             }
         elif choice == "preset":
             from features.presets import choose_preset_interactive
 
+            clear_terminal()
             picked = choose_preset_interactive()
             if picked is not None:
                 active_preset = picked.name
@@ -955,23 +1201,32 @@ def run_preflight_screen(
                 normalize = picked.normalize
                 sponsorblock = picked.sponsorblock
                 filename_template = picked.filename_template
+                organize_mode = picked.organize_mode
                 workers = picked.workers
         elif choice == "workers":
-            workers = (workers % 4) + 1
+            idx_w = worker_cycle.index(workers) if workers in worker_cycle else 0
+            workers = worker_cycle[(idx_w + 1) % len(worker_cycle)]
         elif choice == "folder":
-            new_dir = resolve_output_dir(prompt_override=True)
+            clear_terminal()
+            new_dir = resolve_output_dir(prompt_override=True, save_prompt=False)
             if new_dir:
                 out_dir = new_dir
         elif choice == "quality":
+            clear_terminal()
             if is_single and single_url:
-                mode, v_qual, a_fmt, a_qual = choose_single_video_quality(single_url, cookie_file=cookie_file)
+                q_res = choose_single_video_quality(single_url, cookie_file=cookie_file, allow_cancel=True)
+                prefetched_info = _PREFETCHED_INFO_CACHE.get(single_url) or prefetched_info
             else:
-                mode, v_qual, a_fmt, a_qual = choose_bulk_quality()
+                q_res = choose_bulk_quality(allow_cancel=True)
+            if q_res is not None:
+                mode, v_qual, a_fmt, a_qual = q_res
         elif choice == "filters":
-            smart_filters = prompt_smart_filters()
+            clear_terminal()
+            smart_filters = prompt_smart_filters(current_filters=smart_filters)
         elif choice == "metadata":
             embed_meta = not embed_meta
         elif choice == "clip":
+            clear_terminal()
             clip_range = prompt_time_range(clip_range)
         elif choice == "subtitles":
             subtitles = not subtitles

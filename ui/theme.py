@@ -352,6 +352,24 @@ def normalize_hotkey_char(ch: str) -> str:
         return ch
     return ARABIC_KEY_MAP.get(ch, ch)
 
+def drain_input_buffer() -> None:
+    """Discard any stale queued keypresses before entering an interactive prompt."""
+    if not sys.stdin.isatty():
+        return
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            while msvcrt.kbhit():
+                msvcrt.getwch()
+        else:
+            import termios
+
+            termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+    except Exception:
+        pass
+
+
 def get_key() -> str:
     """Read single keypress cross-platform."""
     if sys.platform == "win32":
@@ -386,6 +404,7 @@ def get_key() -> str:
             return "g"
         return normalize_hotkey_char(ch)
     else:
+        import select
         import termios
         import tty
         fd = sys.stdin.fileno()
@@ -394,20 +413,35 @@ def get_key() -> str:
             tty.setraw(fd)
             ch = sys.stdin.read(1)
             if ch == "\x1b":
-                ch2 = sys.stdin.read(2)
-                if ch2 == "[A":
-                    return "up"
-                elif ch2 == "[B":
-                    return "down"
-                elif ch2 == "[C":
-                    return "right"
-                elif ch2 == "[D":
-                    return "left"
+                ready, _, _ = select.select([sys.stdin], [], [], 0.02)
+                if not ready:
+                    return "esc"
+                ch2 = sys.stdin.read(1)
+                if ch2 not in ("[", "O"):
+                    return "esc"
+                ready2, _, _ = select.select([sys.stdin], [], [], 0.02)
+                if not ready2:
+                    return "esc"
+                ch3 = sys.stdin.read(1)
+                seq_map = {"A": "up", "B": "down", "C": "right", "D": "left", "H": "home", "F": "end"}
+                if ch3 in seq_map:
+                    return seq_map[ch3]
+                if ch3 in ("1", "4", "5", "6", "7", "8"):
+                    ready3, _, _ = select.select([sys.stdin], [], [], 0.02)
+                    if ready3:
+                        ch4 = sys.stdin.read(1)
+                        if ch4 == "~":
+                            tilde_map = {"1": "home", "4": "end", "5": "pageup", "6": "pagedown", "7": "home", "8": "end"}
+                            return tilde_map.get(ch3, "esc")
                 return "esc"
             elif ch in ("\r", "\n"):
                 return "enter"
             elif ch == " ":
                 return "space"
+            elif ch == "\t":
+                return "tab"
+            elif ch in ("\x08", "\x7f"):
+                return "backspace"
             elif ch == "\x03":
                 raise KeyboardInterrupt
             return normalize_hotkey_char(ch)

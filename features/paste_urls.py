@@ -48,7 +48,11 @@ def run_paste_urls_menu():
         if mode:
             mode, quality, af, aq = resolve_quality_settings(mode_override=mode)
         else:
-            mode, quality, af, aq = choose_single_video_quality(lines[0], cookie_file=None)
+            q_res = choose_single_video_quality(lines[0], cookie_file=None, allow_cancel=True)
+            if q_res is None:
+                pop_prefetched_info(lines[0])
+                return
+            mode, quality, af, aq = q_res
             p_info = pop_prefetched_info(lines[0])
             if p_info:
                 prefetched = {lines[0]: p_info}
