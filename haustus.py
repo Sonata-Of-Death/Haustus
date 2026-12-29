@@ -16,7 +16,7 @@ from core.constants import (
     A7_SIGNAL,
     A7_TEXT,
 )
-from core.logging_utils import configure_logging, get_logger
+from core.logging_utils import configure_logging, get_logger, install_crash_hook
 from core.updater import start_background_update_check
 from ui.components import (
     MenuItem,
@@ -40,60 +40,6 @@ def _maybe_clean_dummy_cookies() -> None:
 
         clean_dummy_cookie_profiles(config_mgr)
 
-
-def _print_doctor_report(diag: dict) -> None:
-    """Print system diagnostics in a formatted Rich table."""
-    table = Table(
-        title=f"[bold {A7_SIGNAL}]HAUSTUS SYSTEM DIAGNOSTICS[/bold {A7_SIGNAL}]",
-        box=BOX_STYLES["normal"],
-        border_style=A7_SIGNAL,
-        header_style=f"bold {A7_BRASS}",
-    )
-    table.add_column("Check", style=f"bold {A7_TEXT}", width=24)
-    table.add_column("Status / Value", style=f"{A7_TEXT}")
-
-    ff_status = (
-        f"[bold {A7_OK}][OK][/bold {A7_OK}] {diag['ffmpeg_path']}"
-        if diag.get("ffmpeg_ok")
-        else f"[bold {A7_DANGER}][MISSING][/bold {A7_DANGER}] Not found"
-    )
-    aria_status = (
-        f"[bold {A7_OK}][OK][/bold {A7_OK}] Available"
-        if diag.get("aria2c_available")
-        else f"[{A7_MUTED}][OPTIONAL] Not found in PATH[/{A7_MUTED}]"
-    )
-    mut_status = (
-        f"[bold {A7_OK}][OK][/bold {A7_OK}] Available"
-        if diag.get("mutagen_available")
-        else f"[bold {A7_DANGER}][MISSING][/bold {A7_DANGER}] Not installed"
-    )
-    clip_status = (
-        f"[bold {A7_OK}][OK][/bold {A7_OK}] {diag.get('clipboard_backend', 'Available')}"
-        if diag.get("clipboard_ok")
-        else f"[{A7_MUTED}][UNAVAILABLE] {diag.get('clipboard_backend', 'Unsupported')}[/{A7_MUTED}]"
-    )
-    write_tag = (
-        f"[bold {A7_OK}][WRITABLE][/bold {A7_OK}]"
-        if diag.get("output_dir_writable")
-        else f"[bold {A7_DANGER}][NOT WRITABLE][/bold {A7_DANGER}]"
-    )
-    plats = diag.get("configured_platforms") or []
-    plats_str = ", ".join(plats) if plats else "None (Public mode)"
-
-    table.add_row("Haustus Version", str(diag.get("haustus_version") or "-"))
-    table.add_row("Python Version", str(diag.get("python_version") or "-"))
-    table.add_row("yt-dlp Version", str(diag.get("yt_dlp_version") or "Not installed"))
-    table.add_row("FFmpeg", ff_status)
-    table.add_row("aria2c", aria_status)
-    table.add_row("Mutagen", mut_status)
-    table.add_row("Clipboard", clip_status)
-    table.add_row("Output Directory", f"{diag.get('output_dir')} {write_tag}")
-    table.add_row("State Directory", str(diag.get("state_dir") or "-"))
-    table.add_row("Configured Platforms", plats_str)
-
-    console.print()
-    console.print(table)
-    console.print()
 
 def interactive_menu():
     """Run main interactive menu loop."""
@@ -125,6 +71,7 @@ def interactive_menu():
             MenuItem("B", "Local Media Tools", "Extract audio, convert format, compress video, trim, master & tag", group="TOOLS", value="B"),
             MenuItem("E", "Download Presets", "Create and manage reusable quality, naming, and post-processing profiles", group="TOOLS", value="E"),
             MenuItem("9", "Settings & Accounts", "11 platform credentials, speed limiter, missing file policy, folder presets", group="SYSTEM", value="9"),
+            MenuItem("F", "System Doctor & Bug Report", "Run diagnostics and export sanitized .zip bundle for support", group="SYSTEM", value="F"),
             MenuItem("0", "Exit Workstation", "Safely close session checkpoints and exit", group="SYSTEM", danger=True, value="0"),
         ]
 
@@ -150,6 +97,7 @@ def interactive_menu():
                 "C": [("Archive", ".download_history.txt disk verification"), ("Recovery", "One-click retry of failed_urls.txt"), ("CLI", "--retry-failed")],
                 "D": [("Saved", f"{len(SubscriptionManager().list_all())} subscriptions"), ("Sync", "Flat discovery + archive delta only"), ("CLI", "--sync / --sync-add")],
                 "9": [("Sessions", f"11 Platforms ({sum(1 for p in PLATFORMS_REGISTRY if config_mgr.get_cookie_profiles(p['id']))} signed in)"), ("Limiter", config_mgr.get_default_speed_limit() or "Unlimited"), ("Folder", os.path.basename(config_mgr.get_default_output_dir()) or config_mgr.get_default_output_dir())],
+                "F": [("Output", "Sanitized .zip support bundle"), ("Includes", "summary, diagnostics, logs, failed reasons"), ("CLI", "--doctor / --doctor-output <path>")],
                 "0": [("Status", "Clean exit"), ("Sessions", "All auth sessions preserved safely"), ("Workstation", f"Haustus Opus #{A7_OPUS}")]
             }
             item_val = str(item.value)
@@ -184,7 +132,7 @@ def interactive_menu():
             breadcrumb="Main Menu",
             default_index=0,
             details_generator=_main_details,
-            footer_keys="[Up/Down] Move [Enter] Open [1-9/A-E] Jump [H/?] Help [Esc] Back [Q] Quit",
+            footer_keys="[Up/Down] Move [Enter] Open [1-9/A-F] Jump [H/?] Help [Esc] Back [Q] Quit",
             banner=render_banner,
         )
 
@@ -253,6 +201,10 @@ def interactive_menu():
             from features.settings import manage_configuration_menu
 
             manage_configuration_menu(config_mgr)
+        elif choice_up == "F":
+            from features.doctor import run_doctor_menu
+
+            run_doctor_menu()
 
 def main():
     default_out_dir = config_mgr.get_default_output_dir()
@@ -331,7 +283,8 @@ def main():
     parser.add_argument("--archive", action="store_true", default=None, help="Force checking download history archive (skip already downloaded)")
     parser.add_argument("--no-archive", action="store_true", help="Force ignoring download history archive (re-download everything)")
     parser.add_argument("--sponsorblock", nargs="?", const="sponsors_only", default=None, choices=["disabled", "sponsors_only", "all_non_music"], help="SponsorBlock segment removal mode (sponsors_only, all_non_music, disabled)")
-    parser.add_argument("--doctor", action="store_true", help="Run system diagnostics and exit")
+    parser.add_argument("--doctor", action="store_true", help="Run system diagnostics, export sanitized .zip support bundle, and exit")
+    parser.add_argument("--doctor-output", default=None, help="Optional output directory or .zip file path for --doctor support bundle")
     parser.add_argument("--check-sessions", action="store_true", help="Verify saved cookie session health across all platforms and exit")
     parser.add_argument("--dry-run", action="store_true", help="Preview batch archive status without downloading")
     parser.add_argument("--watch", action="store_true", help="Launch interactive Clipboard Watcher queue")
@@ -340,22 +293,18 @@ def main():
 
     args = parser.parse_args()
     configure_logging(debug=args.debug)
+    install_crash_hook()
     cli_logger = get_logger("cli")
+    cli_logger.info("Haustus started (argv_count=%d debug=%s)", len(sys.argv) - 1, bool(args.debug))
     _maybe_clean_dummy_cookies()
 
     if args.doctor:
-        from core.doctor import run_diagnostics
+        from core.doctor import export_doctor_bundle
+        from features.doctor import print_doctor_report
 
-        diag = run_diagnostics(config_mgr)
-        cli_logger.debug(
-            "Diagnostics run: haustus=%s python=%s yt_dlp=%s ffmpeg_ok=%s writable=%s",
-            diag.get("haustus_version"),
-            diag.get("python_version"),
-            diag.get("yt_dlp_version"),
-            diag.get("ffmpeg_ok"),
-            diag.get("output_dir_writable"),
-        )
-        _print_doctor_report(diag)
+        zip_path, diag = export_doctor_bundle(config_mgr, output_path=args.doctor_output)
+        cli_logger.info("Doctor support bundle exported to %s", zip_path)
+        print_doctor_report(diag, zip_path=zip_path)
         return
 
     if args.check_sessions:
