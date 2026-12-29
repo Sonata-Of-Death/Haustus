@@ -224,7 +224,7 @@ def main():
     parser.add_argument("--subtitles", action="store_true", help="Download and embed subtitles (.srt / .vtt)")
     parser.add_argument("--split-chapters", action="store_true", help="Split video/audio into separate files by chapters")
     parser.add_argument("--instagram-stories", help="Download active 24h Instagram Stories for @username or URL")
-    parser.add_argument("--instagram-highlights", help="Download Instagram Story Highlights for @username or Highlight URL")
+    parser.add_argument("--instagram-highlights", help="Download all Instagram Story Highlights for @username or a specific Highlight URL")
     parser.add_argument("--saved", action="store_true", help="Download all saved posts from your authenticated Instagram account")
     parser.add_argument("--instagram-reposts", action="store_true", help="Download all reposted posts and reels from your authenticated Instagram account")
     parser.add_argument("--instagram-json", help="Path to Instagram data export JSON file (e.g. reposts.json)")
@@ -445,6 +445,10 @@ def main():
             delay=args.delay,
             embed_metadata=cli_embed_metadata,
             kind="stories",
+            cookie_policy=config_mgr.get_cookie_policy(),
+            proxy=args.proxy,
+            interactive=sys.stdin.isatty(),
+            speed_limit=args.speed_limit,
         )
         return
     if args.instagram_highlights:
@@ -461,6 +465,10 @@ def main():
             delay=args.delay,
             embed_metadata=cli_embed_metadata,
             kind="highlights",
+            cookie_policy=config_mgr.get_cookie_policy(),
+            proxy=args.proxy,
+            interactive=sys.stdin.isatty(),
+            speed_limit=args.speed_limit,
         )
         return
 

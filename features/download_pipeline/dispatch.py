@@ -11,6 +11,7 @@ from core.archive import RESULT_DOWNLOADED, RESULT_SKIPPED, find_downloaded_medi
 from core.resilience import classify_error
 from core.urls import (
     is_facebook_url,
+    is_instagram_story_or_highlight_url,
     is_instagram_url,
     is_pinterest_url,
     is_reddit_url,
@@ -23,7 +24,11 @@ from core.urls import (
     is_youtube_url,
 )
 from platforms.facebook import process_facebook_item
-from platforms.instagram import extract_instagram_info, process_instagram_post
+from platforms.instagram import (
+    extract_instagram_info,
+    process_instagram_post,
+    process_instagram_story_or_highlight_url,
+)
 from platforms.pinterest import process_pinterest_pin
 from platforms.reddit import process_reddit_post
 from platforms.soundcloud import process_soundcloud_item
@@ -121,6 +126,22 @@ def dispatch_platform_url(
         return (1 if res == RESULT_DOWNLOADED else 0), (1 if res == RESULT_SKIPPED else 0), 0, "", False
 
     if is_instagram_url(url):
+        if is_instagram_story_or_highlight_url(url) and not item_prefetch:
+            story_res = process_instagram_story_or_highlight_url(
+                url,
+                item_output_dir,
+                ydl,
+                session,
+                archive_path,
+                archive_set,
+                mode=mode,
+                audio_format=audio_format,
+                audio_quality=audio_quality,
+                delay=delay,
+                effective_policy=effective_policy,
+            )
+            if story_res is not None:
+                return story_res
         if item_prefetch:
             info, is_single_post = item_prefetch, True
         else:

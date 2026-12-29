@@ -5,6 +5,7 @@ import re
 from core.archive import DEFAULT_OUTPUT_DIR
 from core.urls import (
     is_facebook_url,
+    is_instagram_story_or_highlight_url,
     is_pinterest_url,
     is_reddit_url,
     is_soundcloud_url,
@@ -315,7 +316,8 @@ def download_profile(
                 target, output_dir=output_dir, cookie_file=cookie_file,
                 mode=mode, video_quality=video_quality,
                 audio_format=audio_format, audio_quality=audio_quality,
-                delay=delay, embed_metadata=embed_metadata, kind="highlights"
+                delay=delay, embed_metadata=embed_metadata, kind="highlights",
+                cookie_policy=cookie_policy, proxy=proxy, speed_limit=speed_limit,
             )
             return
         elif "/stories/" in target.lower():
@@ -323,7 +325,8 @@ def download_profile(
                 target, output_dir=output_dir, cookie_file=cookie_file,
                 mode=mode, video_quality=video_quality,
                 audio_format=audio_format, audio_quality=audio_quality,
-                delay=delay, embed_metadata=embed_metadata, kind="stories"
+                delay=delay, embed_metadata=embed_metadata, kind="stories",
+                cookie_policy=cookie_policy, proxy=proxy, speed_limit=speed_limit,
             )
             return
 
@@ -359,8 +362,8 @@ def run_profile_menu():
     if not user_input.startswith("http"):
         plat_opts = [
             {"key": "1", "title": "Instagram (Posts & Reels)", "desc": "Reels, posts, and profile media", "value": "instagram"},
-            {"key": "2", "title": "Instagram Stories", "desc": "Active 24h stories from @user (requires session cookie)", "value": "instagram_stories"},
-            {"key": "3", "title": "Instagram Highlights", "desc": "Archived story highlights from @user (requires session cookie)", "value": "instagram_highlights"},
+            {"key": "2", "title": "Instagram Stories", "desc": "Active 24h stories from @user (photos & videos, public-first)", "value": "instagram_stories"},
+            {"key": "3", "title": "Instagram Highlights", "desc": "Browse & download highlights from @user (no link needed)", "value": "instagram_highlights"},
             {"key": "4", "title": "TikTok", "desc": "Creator videos and photo slideshows", "value": "tiktok"},
             {"key": "5", "title": "YouTube", "desc": "Channel videos, shorts, and livestreams", "value": "youtube"},
             {"key": "6", "title": "X (Twitter)", "desc": "Creator videos, media tweets, and posts", "value": "x"},
@@ -383,22 +386,25 @@ def run_profile_menu():
             ig_content_type = "highlights"
 
     policy = config_mgr.get_cookie_policy()
-    needs_auth = platform == "instagram" and ig_content_type in ("stories", "highlights")
+    is_story_flow = (
+        (platform == "instagram" and ig_content_type in ("stories", "highlights"))
+        or is_instagram_story_or_highlight_url(user_input)
+    )
     c_file = (
         config_mgr.get_effective_cookie_file(platform)
-        if (platform != "auto" and (needs_auth or policy == "always_use_cookies"))
+        if (platform != "auto" and policy == "always_use_cookies")
         else None
     )
     pf = run_preflight_screen(
         target_label=user_input,
-        platform=platform,
+        platform="instagram" if is_story_flow else platform,
         is_single=False,
         cookie_file=c_file,
     )
     if not pf:
         return
 
-    if needs_auth:
+    if is_story_flow:
         download_instagram_stories_or_highlights(
             user_input,
             output_dir=pf["output_dir"],
@@ -408,7 +414,9 @@ def run_profile_menu():
             audio_format=pf["audio_format"],
             audio_quality=pf["audio_quality"],
             embed_metadata=pf["embed_metadata"],
-            kind=ig_content_type,
+            kind=ig_content_type if ig_content_type in ("stories", "highlights") else "stories",
+            cookie_policy=policy,
+            interactive=True,
         )
     else:
         download_profile(
