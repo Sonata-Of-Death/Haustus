@@ -445,5 +445,101 @@ class TestWavRf64AndMergeProgress(unittest.TestCase):
         self.assertIn("40.0%", txt_par)
 
 
+class TestDoctorBundleAndAlwaysOnLogging(unittest.TestCase):
+    def test_sanitize_config_for_report_strips_cookies_and_secrets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = core_config.ConfigManager(os.path.join(tmp, "cfg.json"))
+            cfg.set_default_video_quality("1080")
+            cfg.add_cookie_profile("youtube", "@tester", "SAPISID=SUPER_SECRET_COOKIE_12345\n", set_as_default=True)
+            cfg.data["proxy_note"] = "http://admin:TOP_SECRET_PW@127.0.0.1:8888"
+
+            import core.doctor as core_doctor
+
+            sanitized = core_doctor.sanitize_config_for_report(cfg)
+            blob = json.dumps(sanitized)
+            self.assertNotIn("SUPER_SECRET_COOKIE_12345", blob)
+            self.assertNotIn("TOP_SECRET_PW", blob)
+            self.assertEqual(sanitized["default_video_quality"], "1080")
+            yt_profs = sanitized["cookies"]["youtube"]["profiles"]
+            self.assertEqual(yt_profs[0]["name"], "@tester")
+            self.assertIn("[REDACTED", yt_profs[0]["data"])
+
+    def test_export_doctor_bundle_creates_valid_sanitized_zip(self):
+        import zipfile
+
+        import core.archive as core_archive
+        import core.doctor as core_doctor
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = os.path.join(tmp, "downloads")
+            log_dir = os.path.join(tmp, "logs")
+            os.makedirs(out_dir, exist_ok=True)
+            os.makedirs(log_dir, exist_ok=True)
+            cfg = core_config.ConfigManager(os.path.join(tmp, "cfg.json"))
+            cfg.set_default_output_dir(out_dir)
+            cfg.add_cookie_profile("instagram", "@user", "sessionid=COOKIE_SECRET_999\n", set_as_default=True)
+            core_archive.save_failed_reasons(
+                out_dir,
+                {"https://example.com/v?token=1": {"code": "RATE_LIMITED_429", "detail": "sessionid=FAIL_SECRET_888"}},
+            )
+            log_file = os.path.join(log_dir, "haustus.log")
+            with open(log_file, "w", encoding="utf-8") as f:
+                f.write("2026-12-29 [WARNING] haustus.downloader: Download failed sessionid=LOG_SECRET_777\n")
+
+            with mock.patch("core.config._get_private_state_dir", return_value=log_dir):
+                zip_path, diag = core_doctor.export_doctor_bundle(cfg, output_path=tmp)
+
+            self.assertTrue(os.path.isfile(zip_path))
+            self.assertTrue(zip_path.endswith(".zip"))
+            self.assertIn("os", diag)
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                names = set(zf.namelist())
+                self.assertIn("diagnostics.json", names)
+                self.assertIn("config_sanitized.json", names)
+                self.assertIn("summary.txt", names)
+                self.assertIn("logs/haustus.log", names)
+                self.assertIn("failed_reasons.json", names)
+                for member in names:
+                    content = zf.read(member).decode("utf-8", errors="ignore")
+                    self.assertNotIn("COOKIE_SECRET_999", content)
+                    self.assertNotIn("FAIL_SECRET_888", content)
+                    self.assertNotIn("LOG_SECRET_777", content)
+
+    def test_configure_logging_records_info_and_warnings_by_default(self):
+        import logging
+
+        import core.logging_utils as core_logging
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log_dir = os.path.join(tmp, "logs")
+            os.makedirs(log_dir, exist_ok=True)
+            root_logger = logging.getLogger("haustus")
+            for h in list(root_logger.handlers):
+                root_logger.removeHandler(h)
+                try:
+                    h.close()
+                except OSError:
+                    pass
+            try:
+                with mock.patch("core.config._get_private_state_dir", return_value=log_dir), \
+                     mock.patch.dict(os.environ, {"HAUSTUS_DEBUG": ""}, clear=False):
+                    lgr = core_logging.configure_logging(debug=False)
+                    self.assertEqual(lgr.level, logging.INFO)
+                    core_logging.get_logger("test").info("Always-on startup event")
+                    core_logging.get_logger("test").warning("Always-on warning event")
+                    core_logging.flush_logging()
+                with open(os.path.join(log_dir, "haustus.log"), "r", encoding="utf-8") as f:
+                    text = f.read()
+                self.assertIn("Always-on startup event", text)
+                self.assertIn("Always-on warning event", text)
+            finally:
+                for h in list(root_logger.handlers):
+                    root_logger.removeHandler(h)
+                    try:
+                        h.close()
+                    except OSError:
+                        pass
+
+
 if __name__ == "__main__":
     unittest.main()
