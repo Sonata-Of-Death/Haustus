@@ -7,9 +7,6 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from core.archive import (
-    DEFAULT_OUTPUT_DIR,
-)
 from core.constants import (
     A7_BRASS,
     A7_DANGER,
@@ -19,123 +16,11 @@ from core.constants import (
     A7_SIGNAL,
     A7_TEXT,
 )
-from core.cookies import (
-    clean_dummy_cookie_profiles,
-    get_effective_facebook_cookie_file,
-    get_effective_instagram_cookie_file,
-    get_effective_pinterest_cookie_file,
-    get_effective_reddit_cookie_file,
-    get_effective_soundcloud_cookie_file,
-    get_effective_spotify_cookie_file,
-    get_effective_threads_cookie_file,
-    get_effective_tiktok_cookie_file,
-    get_effective_twitch_cookie_file,
-    get_effective_x_cookie_file,
-    prepare_cookies,
-    prepare_facebook_cookies,
-    prepare_pinterest_cookies,
-    prepare_reddit_cookies,
-    prepare_soundcloud_cookies,
-    prepare_spotify_cookies,
-    prepare_threads_cookies,
-    prepare_tiktok_cookies,
-    prepare_twitch_cookies,
-    prepare_x_cookies,
-)
-from core.doctor import run_diagnostics
 from core.logging_utils import configure_logging, get_logger
-from core.subscriptions import SubscriptionManager
 from core.updater import start_background_update_check
-from features.audio_mode import (
-    run_audio_mode_menu,
-)
-from features.bulk_file import (
-    download_from_file,
-    run_bulk_file_menu,
-)
-from features.clipboard_watcher import (
-    run_clipboard_watcher,
-)
-from features.downloader import (
-    download_urls,
-)
-from features.history_browser import (
-    retry_failed_downloads,
-    run_history_browser_menu,
-)
-from features.local_media import (
-    run_local_media_tools_menu,
-)
-from features.paste_urls import (
-    run_paste_urls_menu,
-)
-from features.playlist import (
-    run_youtube_playlist_menu,
-)
-from features.profile import (
-    download_profile,
-    run_profile_menu,
-)
-from features.reposts import (
-    dedicated_reposts_menu,
-)
-from features.saved_posts import (
-    unified_saved_posts_menu,
-)
-from features.settings import (
-    manage_configuration_menu,
-)
-from features.single_download import (
-    run_single_video_menu,
-)
-from features.subscriptions import (
-    run_subscriptions_menu,
-    sync_all_subscriptions,
-)
-from platforms.facebook import (
-    download_facebook_saved_videos,
-)
-from platforms.instagram import (
-    download_instagram_reposted_posts,
-    download_instagram_saved_posts,
-    download_instagram_stories_or_highlights,
-    parse_instagram_reposts_json,
-)
-from platforms.pinterest import (
-    download_pinterest_board,
-)
-from platforms.reddit import (
-    download_reddit_feed,
-)
-from platforms.soundcloud import (
-    download_soundcloud_liked_tracks,
-)
-from platforms.spotify import (
-    download_spotify_playlist,
-)
-from platforms.threads import (
-    download_threads_profile,
-)
-from platforms.tiktok import (
-    download_tiktok_reposted_videos,
-    download_tiktok_saved_posts,
-    parse_tiktok_user_data_json,
-)
-from platforms.twitch import (
-    download_twitch_channel,
-)
-from platforms.x_twitter import (
-    download_x_bookmarks,
-    download_x_reposts,
-    parse_x_data_archive,
-)
 from ui.components import (
     MenuItem,
     select_menu,
-)
-from ui.quality import (
-    choose_bulk_quality,
-    choose_single_video_quality,
 )
 from ui.theme import (
     BOX_STYLES,
@@ -148,7 +33,12 @@ from ui.theme import (
     reset_breadcrumb,
 )
 
-clean_dummy_cookie_profiles(config_mgr)
+
+def _maybe_clean_dummy_cookies() -> None:
+    if any(config_mgr.get_cookie_profiles(p["id"]) for p in PLATFORMS_REGISTRY):
+        from core.cookies import clean_dummy_cookie_profiles
+
+        clean_dummy_cookie_profiles(config_mgr)
 
 
 def _print_doctor_report(diag: dict) -> None:
@@ -207,7 +97,10 @@ def _print_doctor_report(diag: dict) -> None:
 
 def interactive_menu():
     """Run main interactive menu loop."""
+    from core.subscriptions import SubscriptionManager
+
     init_windows_terminal()
+    _maybe_clean_dummy_cookies()
     start_background_update_check()
     while True:
         clear_terminal()
@@ -299,33 +192,60 @@ def interactive_menu():
 
         choice_up = str(choice).upper()
         if choice_up == "1":
+            from features.single_download import run_single_video_menu
+
             run_single_video_menu()
         elif choice_up == "2":
+            from features.bulk_file import run_bulk_file_menu
+
             run_bulk_file_menu()
         elif choice_up == "3":
+            from features.paste_urls import run_paste_urls_menu
+
             run_paste_urls_menu()
         elif choice_up == "4":
+            from features.saved_posts import unified_saved_posts_menu
+
             unified_saved_posts_menu()
         elif choice_up == "5":
+            from features.audio_mode import run_audio_mode_menu
+
             run_audio_mode_menu()
         elif choice_up == "6":
+            from features.playlist import run_youtube_playlist_menu
+
             run_youtube_playlist_menu()
         elif choice_up == "7":
+            from features.profile import run_profile_menu
+
             run_profile_menu()
         elif choice_up == "8":
+            from features.reposts import dedicated_reposts_menu
+
             dedicated_reposts_menu()
         elif choice_up == "A":
+            from features.clipboard_watcher import run_clipboard_watcher
+
             run_clipboard_watcher()
         elif choice_up == "B":
+            from features.local_media import run_local_media_tools_menu
+
             run_local_media_tools_menu()
         elif choice_up == "C":
+            from features.history_browser import run_history_browser_menu
+
             run_history_browser_menu()
         elif choice_up == "D":
+            from features.subscriptions import run_subscriptions_menu
+
             run_subscriptions_menu()
         elif choice_up == "9":
+            from features.settings import manage_configuration_menu
+
             manage_configuration_menu(config_mgr)
 
 def main():
+    default_out_dir = config_mgr.get_default_output_dir()
     parser = argparse.ArgumentParser(
         description="Haustus: High-performance bulk media downloader supporting 11 specialized platforms (Instagram, TikTok, YouTube, X, SoundCloud, Reddit, Facebook, Pinterest, Twitch, Threads, Spotify) and universal download for 1000+ websites and direct media streams."
     )
@@ -336,7 +256,7 @@ def main():
     parser.add_argument("-a", "--audio", action="store_true", help="Download in Audio-Only mode")
     parser.add_argument("-aq", "--audio-quality", default="192", help="Audio bitrate ('320', '256', '192', '128', '64', 'best') (default: 192)")
     parser.add_argument("-af", "--audio-format", default="mp3", help="Audio container format ('mp3', 'm4a', 'flac', 'wav', 'opus') (default: mp3)")
-    parser.add_argument("-o", "--output", default=DEFAULT_OUTPUT_DIR, help="Destination directory for downloads")
+    parser.add_argument("-o", "--output", default=default_out_dir, help="Destination directory for downloads")
     parser.add_argument("-c", "--cookies", help="Path to cookies.txt or raw cookie string / sessionid")
     parser.add_argument("--clip", help="Download a specific time range only (e.g. '01:20-03:45' or '00:01:20-00:03:45')")
     parser.add_argument("--subtitles", action="store_true", help="Download and embed subtitles (.srt / .vtt)")
@@ -406,8 +326,11 @@ def main():
     args = parser.parse_args()
     configure_logging(debug=args.debug)
     cli_logger = get_logger("cli")
+    _maybe_clean_dummy_cookies()
 
     if args.doctor:
+        from core.doctor import run_diagnostics
+
         diag = run_diagnostics(config_mgr)
         cli_logger.debug(
             "Diagnostics run: haustus=%s python=%s yt_dlp=%s ffmpeg_ok=%s writable=%s",
@@ -443,8 +366,14 @@ def main():
 
     cli_embed_metadata = False if args.no_embed_metadata else (True if args.embed_metadata else None)
 
-    cookie_file = prepare_cookies(args.cookies) if args.cookies else None
+    cookie_file = None
+    if args.cookies:
+        from core.cookies import prepare_cookies
+
+        cookie_file = prepare_cookies(args.cookies)
     if args.spotify_cookies:
+        from core.cookies import prepare_spotify_cookies
+
         prepare_spotify_cookies(args.spotify_cookies)
 
     mode = "audio" if args.audio or str(args.quality).lower() == "audio" else "video"
@@ -453,9 +382,13 @@ def main():
     audio_quality = args.audio_quality
 
     if args.watch:
+        from features.clipboard_watcher import run_clipboard_watcher
+
         run_clipboard_watcher()
         return
     if args.retry_failed:
+        from features.history_browser import retry_failed_downloads
+
         retry_failed_downloads(
             output_dir=args.output,
             cookie_file=cookie_file,
@@ -475,6 +408,8 @@ def main():
         return
 
     if args.instagram_stories:
+        from platforms.instagram import download_instagram_stories_or_highlights
+
         download_instagram_stories_or_highlights(
             args.instagram_stories,
             output_dir=args.output,
@@ -489,6 +424,8 @@ def main():
         )
         return
     if args.instagram_highlights:
+        from platforms.instagram import download_instagram_stories_or_highlights
+
         download_instagram_stories_or_highlights(
             args.instagram_highlights,
             output_dir=args.output,
@@ -506,11 +443,15 @@ def main():
     cli_workers = args.workers if args.workers is not None else (4 if args.parallel else None)
 
     if args.sync_add:
+        from core.subscriptions import SubscriptionManager
+
         sub = SubscriptionManager().add(args.sync_add, name=args.sync_name)
         console.print(f"[bold {A7_OK}][OK] Added subscription: {sub.name} (id={sub.id}, platform={sub.platform})[/bold {A7_OK}]")
         return
 
     if args.sync_list:
+        from core.subscriptions import SubscriptionManager
+
         subs = SubscriptionManager().list_all()
         if not subs:
             console.print("[dim]No subscriptions configured yet.[/dim]")
@@ -521,6 +462,8 @@ def main():
         return
 
     if args.sync_remove:
+        from core.subscriptions import SubscriptionManager
+
         ok = SubscriptionManager().remove(args.sync_remove)
         if ok:
             console.print(f"[bold {A7_OK}][OK] Removed subscription: {args.sync_remove}[/bold {A7_OK}]")
@@ -529,6 +472,8 @@ def main():
         return
 
     if args.sync:
+        from features.subscriptions import sync_all_subscriptions
+
         sync_all_subscriptions(
             output_dir=args.output,
             workers=cli_workers,
@@ -546,6 +491,8 @@ def main():
             urls_to_download.extend([u.strip() for u in args.urls if u.strip() and not u.strip().startswith("#")])
 
         if urls_to_download:
+            from features.downloader import download_urls
+
             download_urls(
                 urls_to_download,
                 output_dir=args.output,
@@ -573,6 +520,9 @@ def main():
             return
 
     if args.saved:
+        from platforms.instagram import download_instagram_saved_posts
+        from ui.quality import choose_bulk_quality
+
         if not args.quality and not args.audio and sys.stdin.isatty():
             mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
         download_instagram_saved_posts(
@@ -584,6 +534,10 @@ def main():
             transcode=args.transcode, proxy=args.proxy
         )
     elif args.instagram_reposts or args.instagram_json:
+        from core.cookies import get_effective_instagram_cookie_file
+        from platforms.instagram import download_instagram_reposted_posts, parse_instagram_reposts_json
+        from ui.quality import choose_bulk_quality
+
         if not args.quality and not args.audio and sys.stdin.isatty():
             mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
         ig_c = cookie_file or get_effective_instagram_cookie_file()
@@ -600,6 +554,10 @@ def main():
             custom_urls=custom_urls
         )
     elif args.tiktok_reposts:
+        from core.cookies import get_effective_tiktok_cookie_file, prepare_tiktok_cookies
+        from platforms.tiktok import download_tiktok_reposted_videos
+        from ui.quality import choose_bulk_quality
+
         if not args.quality and not args.audio and sys.stdin.isatty():
             mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
         tt_c = prepare_tiktok_cookies(args.tiktok_cookies) if args.tiktok_cookies else (cookie_file or get_effective_tiktok_cookie_file())
@@ -612,6 +570,10 @@ def main():
             transcode=args.transcode, proxy=args.proxy
         )
     elif args.tiktok_saved or args.tiktok_json:
+        from core.cookies import get_effective_tiktok_cookie_file, prepare_tiktok_cookies
+        from platforms.tiktok import download_tiktok_saved_posts, parse_tiktok_user_data_json
+        from ui.quality import choose_bulk_quality
+
         if not args.quality and not args.audio and sys.stdin.isatty():
             mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
         tt_c = prepare_tiktok_cookies(args.tiktok_cookies) if args.tiktok_cookies else (cookie_file or get_effective_tiktok_cookie_file())
@@ -628,6 +590,9 @@ def main():
             custom_urls=custom_urls
         )
     elif args.tiktok_collection:
+        from features.downloader import download_urls
+        from ui.quality import choose_bulk_quality
+
         if not args.dry_run and not args.quality and not args.audio and sys.stdin.isatty():
             mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
         download_urls(
@@ -642,6 +607,10 @@ def main():
             sponsorblock=args.sponsorblock, dry_run=args.dry_run
         )
     elif args.x_reposts:
+        from core.cookies import get_effective_x_cookie_file, prepare_x_cookies
+        from platforms.x_twitter import download_x_reposts, parse_x_data_archive
+        from ui.quality import choose_bulk_quality
+
         if not args.quality and not args.audio and sys.stdin.isatty():
             mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
         x_c = prepare_x_cookies(args.x_cookies) if args.x_cookies else (cookie_file or get_effective_x_cookie_file())
@@ -658,6 +627,10 @@ def main():
             custom_urls=custom_urls
         )
     elif args.x_bookmarks or (args.x_json and not args.tiktok_saved and not args.tiktok_reposts):
+        from core.cookies import get_effective_x_cookie_file, prepare_x_cookies
+        from platforms.x_twitter import download_x_bookmarks, parse_x_data_archive
+        from ui.quality import choose_bulk_quality
+
         if not args.quality and not args.audio and sys.stdin.isatty():
             mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
         x_c = prepare_x_cookies(args.x_cookies) if args.x_cookies else (cookie_file or get_effective_x_cookie_file())
@@ -674,6 +647,9 @@ def main():
             custom_urls=custom_urls
         )
     elif args.soundcloud_likes:
+        from core.cookies import get_effective_soundcloud_cookie_file, prepare_soundcloud_cookies
+        from platforms.soundcloud import download_soundcloud_liked_tracks
+
         if not args.audio and sys.stdin.isatty():
             mode = "audio"
         sc_c = prepare_soundcloud_cookies(args.soundcloud_cookies) if args.soundcloud_cookies else (cookie_file or get_effective_soundcloud_cookie_file())
@@ -687,6 +663,10 @@ def main():
             embed_metadata=True if cli_embed_metadata is None else cli_embed_metadata
         )
     elif args.reddit_saved or args.reddit_upvoted or args.reddit_subreddit:
+        from core.cookies import get_effective_reddit_cookie_file, prepare_reddit_cookies
+        from platforms.reddit import download_reddit_feed
+        from ui.quality import choose_bulk_quality
+
         if not args.quality and not args.audio and sys.stdin.isatty():
             mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
         rd_c = prepare_reddit_cookies(args.reddit_cookies) if args.reddit_cookies else (cookie_file or get_effective_reddit_cookie_file())
@@ -706,6 +686,10 @@ def main():
             embed_metadata=True if cli_embed_metadata is None else cli_embed_metadata
         )
     elif args.facebook_saved:
+        from core.cookies import get_effective_facebook_cookie_file, prepare_facebook_cookies
+        from platforms.facebook import download_facebook_saved_videos
+        from ui.quality import choose_bulk_quality
+
         if not args.quality and not args.audio and sys.stdin.isatty():
             mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
         fb_c = prepare_facebook_cookies(args.facebook_cookies) if args.facebook_cookies else (cookie_file or get_effective_facebook_cookie_file())
@@ -720,6 +704,11 @@ def main():
             smart_filters=cli_smart_filters
         )
     elif args.pinterest_board or args.pinterest_saved:
+        from core.cookies import get_effective_pinterest_cookie_file, prepare_pinterest_cookies
+        from features.downloader import download_urls
+        from platforms.pinterest import download_pinterest_board
+        from ui.quality import choose_bulk_quality
+
         if not args.quality and not args.audio and sys.stdin.isatty():
             mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
         pin_c = prepare_pinterest_cookies(args.pinterest_cookies) if args.pinterest_cookies else (cookie_file or get_effective_pinterest_cookie_file())
@@ -749,6 +738,10 @@ def main():
                 is_bulk=True
             )
     elif args.twitch_channel:
+        from core.cookies import get_effective_twitch_cookie_file, prepare_twitch_cookies
+        from platforms.twitch import download_twitch_channel
+        from ui.quality import choose_bulk_quality
+
         if not args.quality and not args.audio and sys.stdin.isatty():
             mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
         tw_c = prepare_twitch_cookies(args.twitch_cookies) if args.twitch_cookies else (cookie_file or get_effective_twitch_cookie_file())
@@ -764,6 +757,10 @@ def main():
             smart_filters=cli_smart_filters
         )
     elif args.threads_profile:
+        from core.cookies import get_effective_threads_cookie_file, prepare_threads_cookies
+        from platforms.threads import download_threads_profile
+        from ui.quality import choose_bulk_quality
+
         if not args.quality and not args.audio and sys.stdin.isatty():
             mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
         th_c = prepare_threads_cookies(args.threads_cookies) if args.threads_cookies else (cookie_file or get_effective_threads_cookie_file())
@@ -779,6 +776,9 @@ def main():
             smart_filters=cli_smart_filters
         )
     elif args.spotify_playlist:
+        from core.cookies import get_effective_spotify_cookie_file, prepare_spotify_cookies
+        from platforms.spotify import download_spotify_playlist
+
         sp_c = prepare_spotify_cookies(args.spotify_cookies) if args.spotify_cookies else (cookie_file or get_effective_spotify_cookie_file())
         download_spotify_playlist(
             url=args.spotify_playlist,
@@ -791,6 +791,9 @@ def main():
             embed_metadata=True if cli_embed_metadata is None else cli_embed_metadata
         )
     elif args.playlist:
+        from features.downloader import download_urls
+        from ui.quality import choose_bulk_quality
+
         if not args.dry_run and not args.quality and not args.audio and sys.stdin.isatty():
             mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
         download_urls(
@@ -806,6 +809,9 @@ def main():
             dry_run=args.dry_run
         )
     elif args.file:
+        from features.bulk_file import download_from_file
+        from ui.quality import choose_bulk_quality
+
         if not args.dry_run and not args.quality and not args.audio and sys.stdin.isatty():
             mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
         download_from_file(
@@ -820,6 +826,9 @@ def main():
             dry_run=args.dry_run
         )
     elif args.user:
+        from features.profile import download_profile
+        from ui.quality import choose_bulk_quality
+
         if not args.quality and not args.audio and sys.stdin.isatty():
             mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
         download_profile(
@@ -834,6 +843,9 @@ def main():
             use_archive=cli_use_archive
         )
     elif args.urls:
+        from features.downloader import download_urls
+        from ui.quality import choose_bulk_quality, choose_single_video_quality
+
         if not args.dry_run and not args.quality and not args.audio and sys.stdin.isatty():
             if len(args.urls) == 1:
                 mode, video_quality, audio_format, audio_quality = choose_single_video_quality(args.urls[0], cookie_file=cookie_file)
