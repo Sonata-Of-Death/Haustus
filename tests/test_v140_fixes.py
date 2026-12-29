@@ -352,5 +352,98 @@ class TestPlatformAndMediaBugfixes(unittest.TestCase):
             self.assertEqual(ui_theme.get_key(), "esc")
 
 
+class TestWavRf64AndMergeProgress(unittest.TestCase):
+    def test_wav_rf64_postprocessor_args_and_skip_embed_thumbnail(self):
+        wav_opts: dict = {}
+        ytdl_format.apply_wav_rf64_args(wav_opts, "audio", "wav")
+        self.assertEqual(wav_opts["postprocessor_args"]["extractaudio+ffmpeg_o"], ["-rf64", "auto"])
+        self.assertEqual(wav_opts["postprocessor_args"]["metadata+ffmpeg_o"], ["-rf64", "auto"])
+        self.assertEqual(wav_opts["postprocessor_args"]["splitchapters+ffmpeg_o"], ["-rf64", "auto"])
+
+        mp3_opts: dict = {}
+        ytdl_format.apply_wav_rf64_args(mp3_opts, "audio", "mp3")
+        self.assertNotIn("postprocessor_args", mp3_opts)
+
+        vid_opts: dict = {}
+        ytdl_format.apply_wav_rf64_args(vid_opts, "video", "wav")
+        self.assertNotIn("postprocessor_args", vid_opts)
+
+        _, wav_pps = ytdl_format.get_ydl_format(mode="audio", audio_format="wav", audio_quality="best", embed_metadata=True)
+        wav_keys = [p["key"] for p in wav_pps]
+        self.assertIn("FFmpegExtractAudio", wav_keys)
+        self.assertIn("FFmpegMetadata", wav_keys)
+        self.assertNotIn("EmbedThumbnail", wav_keys)
+        self.assertNotIn("FFmpegThumbnailsConvertor", wav_keys)
+
+        from core.media import MediaMaestro
+
+        maestro = MediaMaestro(lazy=True)
+        self.assertEqual(maestro._audio_codec_args("wav"), ["-c:a", "pcm_s16le", "-rf64", "auto"])
+
+    def test_parse_ffmpeg_duration_and_progress_8_hours(self):
+        from ui.live_dashboard import ffmpeg_progress
+
+        dur = ffmpeg_progress.parse_ffmpeg_duration_line("  Duration: 08:00:00.00, start: 0.000000, bitrate: 128 kb/s")
+        self.assertEqual(dur, 28800.0)
+        assert dur is not None
+        parsed = ffmpeg_progress.parse_ffmpeg_progress_line("size=2048kB time=02:00:00.00 bitrate=1024kbits/s speed=40.0x", dur)
+        self.assertIsNotNone(parsed)
+        assert parsed is not None
+        pct, spd_x, eta = parsed
+        self.assertAlmostEqual(pct, 25.0, places=1)
+        self.assertAlmostEqual(spd_x or 0.0, 40.0, places=1)
+        self.assertAlmostEqual(eta or 0.0, 540.0, places=1)
+        self.assertEqual(ffmpeg_progress.resolve_ffmpeg_action_label("FFmpegExtractAudioPP"), "Converting")
+        self.assertEqual(ffmpeg_progress.resolve_ffmpeg_action_label("FFmpegMergerPP"), "Merging")
+
+    def test_dashboard_merge_progress_single_vs_batch_and_parallel(self):
+        import re
+
+        from rich.console import Console
+
+        from ui.live_dashboard import RichLiveDownloadDashboard
+
+        # Single item: both main top bar AND side CURRENT bar follow merge_percent
+        c_single = Console(file=io.StringIO(), width=100, height=28, force_terminal=True)
+        d_single = RichLiveDownloadDashboard(c_single)
+        d_single.init_queue(["https://youtu.be/long8h"])
+        d_single.start_item(1, title="Long 8h Audio", platform="YouTube", mode="AUDIO", quality="WAV")
+        d_single.hook({"status": "finished"})
+        d_single.update_merge_progress(45.0, "Converting 32.0x", "01:12", "Converting")
+        with c_single.capture() as cap:
+            c_single.print(d_single._build_screen())
+        txt_single = re.sub(r"\x1b\[[0-9;]*m", "", cap.get())
+        self.assertIn("CONVERTING   1 of 1   45%", txt_single)
+        self.assertIn("45.0%", txt_single)
+
+        # Multi-item batch: side bar shows 45.0% merge, top BATCH bar stays at 25% (1.0 / 4)
+        c_batch = Console(file=io.StringIO(), width=100, height=28, force_terminal=True)
+        d_batch = RichLiveDownloadDashboard(c_batch)
+        d_batch.init_queue([f"https://youtu.be/v{i}" for i in range(4)])
+        d_batch.set_batch(current=1, total=4)
+        d_batch.start_item(1, title="Item 1", platform="YouTube", mode="VIDEO", quality="1080")
+        d_batch.hook({"status": "finished"})
+        d_batch.update_merge_progress(45.0, "Merging 12.0x", "00:10", "Merging")
+        with c_batch.capture() as cap:
+            c_batch.print(d_batch._build_screen())
+        txt_batch = re.sub(r"\x1b\[[0-9;]*m", "", cap.get())
+        self.assertIn("BATCH   1 of 4   25%", txt_batch)
+        self.assertIn("45.0%", txt_batch)
+
+        # Parallel mode: slot bar shows 40.0% merge while top BATCH keeps slot at 100% downloaded (25%)
+        c_par = Console(file=io.StringIO(), width=110, height=28, force_terminal=True)
+        d_par = RichLiveDownloadDashboard(c_par)
+        d_par.set_worker_count(2)
+        d_par.init_queue([f"https://youtu.be/p{i}" for i in range(4)])
+        d_par.start_slot(1, 1, title="Par Item 1", platform="YouTube", mode="VIDEO", quality="1080")
+        d_par.update_slot_progress(1, {"status": "finished"})
+        d_par.update_slot_merge_progress(1, 40.0, "Merging 20.0x", "00:05", "Merging")
+        with c_par.capture() as cap:
+            c_par.print(d_par._build_screen())
+        txt_par = re.sub(r"\x1b\[[0-9;]*m", "", cap.get())
+        self.assertIn("BATCH   1 of 4   25%", txt_par)
+        self.assertIn("40.0%", txt_par)
+
+
 if __name__ == "__main__":
     unittest.main()
