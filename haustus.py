@@ -102,6 +102,10 @@ def interactive_menu():
     init_windows_terminal()
     _maybe_clean_dummy_cookies()
     start_background_update_check()
+    if config_mgr.get_cookie_profiles("youtube"):
+        from platforms.youtube import prefetch_youtube_playlists_async
+
+        prefetch_youtube_playlists_async()
     while True:
         clear_terminal()
         reset_breadcrumb("Main Menu")

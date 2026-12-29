@@ -1,8 +1,14 @@
 """YouTube media extractor."""
+import hashlib
+import json
 import os
+import re
+import tempfile
+import threading
 import time
 from typing import Any
 
+import requests
 import yt_dlp
 
 from core.archive import (
@@ -18,7 +24,9 @@ from core.archive import (
     sanitize_filename,
     tag_audio_metadata,
 )
-from core.constants import assign_menu_hotkey
+from core.config import _get_private_state_dir
+from core.constants import HEADERS, assign_menu_hotkey
+from core.cookies import is_authenticated_youtube_cookie_file, load_cookie_jar
 from core.instances import config_mgr
 from core.naming import resolve_handler_outtmpl
 from core.ytdl_format import (
@@ -34,6 +42,175 @@ from ui.theme import console
 
 _USER_PLAYLISTS_CACHE: dict[str, tuple[float, list[dict]]] = {}
 _USER_PLAYLISTS_TTL = 600.0
+_DISK_PLAYLISTS_TTL = 1800.0
+_PREFETCH_STARTED = False
+_PREFETCH_LOCK = threading.Lock()
+
+
+def _default_youtube_playlists() -> list[dict]:
+    return [
+        {"id": "WL", "title": "Watch Later (WL)", "desc": "Official YouTube Watch Later queue", "url": "https://www.youtube.com/playlist?list=WL"},
+        {"id": "LL", "title": "Liked Videos (LL)", "desc": "All videos you have liked on YouTube", "url": "https://www.youtube.com/playlist?list=LL"},
+    ]
+
+
+def _playlist_cache_file() -> str:
+    return os.path.join(_get_private_state_dir("cache"), "yt_playlists.json")
+
+
+def _cookie_cache_fingerprint(cookie_file: str) -> str:
+    try:
+        st = os.stat(cookie_file)
+        raw = f"{os.path.abspath(cookie_file)}|{st.st_mtime_ns}|{st.st_size}"
+    except OSError:
+        raw = os.path.abspath(cookie_file)
+    return hashlib.sha256(raw.encode("utf-8", errors="ignore")).hexdigest()
+
+
+def _load_playlists_disk_cache(cookie_file: str) -> list[dict] | None:
+    path = _playlist_cache_file()
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            payload = json.load(f)
+        if not isinstance(payload, dict):
+            return None
+        fp = _cookie_cache_fingerprint(cookie_file)
+        entry = payload.get(fp)
+        if not isinstance(entry, dict):
+            return None
+        saved_at = float(entry.get("ts") or 0.0)
+        items = entry.get("playlists")
+        if (time.time() - saved_at) < _DISK_PLAYLISTS_TTL and isinstance(items, list) and items:
+            return items
+    except (OSError, ValueError, TypeError):
+        pass
+    return None
+
+
+def _save_playlists_disk_cache(cookie_file: str, playlists: list[dict]) -> None:
+    if not cookie_file or not os.path.isfile(cookie_file) or not playlists:
+        return
+    path = _playlist_cache_file()
+    cache_dir = os.path.dirname(path) or "."
+    data: dict[str, Any] = {}
+    try:
+        if os.path.isfile(path):
+            with open(path, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+            if isinstance(loaded, dict):
+                data = loaded
+    except (OSError, ValueError):
+        data = {}
+    data[_cookie_cache_fingerprint(cookie_file)] = {
+        "ts": time.time(),
+        "playlists": playlists,
+    }
+    os.makedirs(cache_dir, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(dir=cache_dir, prefix=".ytpl_")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+        os.replace(tmp_path, path)
+    except OSError:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
+def _extract_yt_text(node: Any) -> str:
+    if isinstance(node, str):
+        return node
+    if isinstance(node, dict):
+        if isinstance(node.get("simpleText"), str):
+            return node["simpleText"]
+        if isinstance(node.get("content"), str):
+            return node["content"]
+        runs = node.get("runs")
+        if isinstance(runs, list):
+            return "".join(str(r.get("text", "")) for r in runs if isinstance(r, dict))
+    return ""
+
+
+def _parse_yt_initial_data_playlists(html: str) -> list[dict]:
+    """Extract user playlists from YouTube's ytInitialData JSON without yt-dlp overhead."""
+    match = re.search(r"var\s+ytInitialData\s*=\s*(\{.*?\});\s*</script>", html, re.DOTALL)
+    if not match:
+        match = re.search(r"ytInitialData\s*=\s*(\{.*?\});", html, re.DOTALL)
+    if not match:
+        return []
+    try:
+        data = json.loads(match.group(1))
+    except ValueError:
+        return []
+
+    found: list[dict] = []
+    seen: set[str] = {"WL", "LL"}
+
+    def _walk(obj: Any) -> None:
+        if isinstance(obj, dict):
+            for key in ("gridPlaylistRenderer", "playlistRenderer"):
+                renderer = obj.get(key)
+                if isinstance(renderer, dict):
+                    pid = str(renderer.get("playlistId") or "").strip()
+                    if pid and pid not in seen:
+                        title = _extract_yt_text(renderer.get("title")).strip() or f"Playlist {pid}"
+                        cnt = str(renderer.get("videoCount") or _extract_yt_text(renderer.get("videoCountText")) or "").strip()
+                        desc = f"{cnt} items" if cnt and "video" not in cnt.lower() else (cnt or "User playlist")
+                        seen.add(pid)
+                        found.append({
+                            "id": pid,
+                            "title": title,
+                            "desc": desc,
+                            "url": f"https://www.youtube.com/playlist?list={pid}",
+                        })
+            lockup = obj.get("lockupViewModel")
+            if isinstance(lockup, dict) and str(lockup.get("contentType") or "") == "LOCKUP_CONTENT_TYPE_PLAYLIST":
+                pid = str(lockup.get("contentId") or "").strip()
+                if pid and pid not in seen:
+                    meta = (lockup.get("metadata") or {}).get("lockupMetadataViewModel") or {}
+                    title = _extract_yt_text(meta.get("title")).strip() or f"Playlist {pid}"
+                    seen.add(pid)
+                    found.append({
+                        "id": pid,
+                        "title": title,
+                        "desc": "User playlist",
+                        "url": f"https://www.youtube.com/playlist?list={pid}",
+                    })
+            for val in obj.values():
+                _walk(val)
+        elif isinstance(obj, list):
+            for item in obj:
+                _walk(item)
+
+    _walk(data)
+    return found
+
+
+def _fetch_youtube_playlists_fast(cookie_file: str) -> list[dict] | None:
+    """Direct HTTP fetch of /feed/playlists parsing ytInitialData (much faster than yt-dlp)."""
+    if not is_authenticated_youtube_cookie_file(cookie_file):
+        return None
+    cj = load_cookie_jar(cookie_file)
+    if not cj:
+        return None
+    try:
+        with requests.Session() as session:
+            session.cookies.update(cj)
+            resp = session.get(
+                "https://www.youtube.com/feed/playlists",
+                headers={"User-Agent": HEADERS["User-Agent"], "Accept-Language": "en-US,en;q=0.9"},
+                timeout=6,
+            )
+        if resp.status_code != 200 or "signin" in resp.url.lower() or "accounts.google.com" in resp.url.lower():
+            return None
+        parsed = _parse_yt_initial_data_playlists(resp.text)
+        return parsed if parsed else None
+    except Exception:
+        return None
 
 
 class _SilentYdlLogger:
@@ -409,16 +586,29 @@ def process_youtube_url(
         console.print(f"[bold red]  [-] Error downloading YouTube media:[/bold red] {e}")
         return (RESULT_FAILED, 0, 0, 1)
 
-def fetch_youtube_user_playlists(cookie_file: str = None) -> list[dict]:
-    """Fetch playlists from authenticated YouTube account."""
-    playlists = [
-        {"id": "WL", "title": "Watch Later (WL)", "desc": "Official YouTube Watch Later queue", "url": "https://www.youtube.com/playlist?list=WL"},
-        {"id": "LL", "title": "Liked Videos (LL)", "desc": "All videos you have liked on YouTube", "url": "https://www.youtube.com/playlist?list=LL"},
-    ]
+def fetch_youtube_user_playlists(cookie_file: str | None = None, force_refresh: bool = False) -> list[dict]:
+    """Fetch playlists from authenticated YouTube account using cache, fast HTTP, then yt-dlp fallback."""
+    playlists = _default_youtube_playlists()
 
     effective_cookie = cookie_file or config_mgr.get_effective_cookie_file("youtube")
     if not effective_cookie or not os.path.isfile(effective_cookie):
         return playlists
+
+    if not force_refresh:
+        mem_hit = _USER_PLAYLISTS_CACHE.get(effective_cookie)
+        if mem_hit and (time.monotonic() - mem_hit[0]) < _USER_PLAYLISTS_TTL:
+            return list(mem_hit[1])
+        disk_hit = _load_playlists_disk_cache(effective_cookie)
+        if disk_hit:
+            _USER_PLAYLISTS_CACHE[effective_cookie] = (time.monotonic(), disk_hit)
+            return list(disk_hit)
+
+    fast_items = _fetch_youtube_playlists_fast(effective_cookie)
+    if fast_items is not None:
+        merged = playlists + fast_items
+        _USER_PLAYLISTS_CACHE[effective_cookie] = (time.monotonic(), merged)
+        _save_playlists_disk_cache(effective_cookie, merged)
+        return merged
 
     silent_logger = _SilentYdlLogger()
     try:
@@ -429,6 +619,8 @@ def fetch_youtube_user_playlists(cookie_file: str = None) -> list[dict]:
             "no_warnings": True,
             "cookiefile": effective_cookie,
             "logger": silent_logger,
+            "socket_timeout": 10,
+            "extractor_retries": 1,
         }
         apply_resilient_ytdl_defaults(ydl_opts)
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -448,6 +640,8 @@ def fetch_youtube_user_playlists(cookie_file: str = None) -> list[dict]:
                             "desc": desc,
                             "url": pl_url
                         })
+                _USER_PLAYLISTS_CACHE[effective_cookie] = (time.monotonic(), playlists)
+                _save_playlists_disk_cache(effective_cookie, playlists)
             elif silent_logger.last_error:
                 console.print("[yellow][!] Could not fetch YouTube account playlists (cookies lack feed access or expired). Showing default queues.[/yellow]")
     except Exception as exc:
@@ -459,23 +653,58 @@ def fetch_youtube_user_playlists(cookie_file: str = None) -> list[dict]:
 
     return playlists
 
-def choose_youtube_playlist_to_download(cookie_file: str = None, fetch_account_now: bool = False) -> str | None:
+
+def prefetch_youtube_playlists_async(cookie_file: str | None = None) -> None:
+    """Warm YouTube user playlists cache silently in a background daemon thread."""
+    global _PREFETCH_STARTED
+    with _PREFETCH_LOCK:
+        if _PREFETCH_STARTED:
+            return
+        _PREFETCH_STARTED = True
+
+    effective_cookie = cookie_file or config_mgr.get_effective_cookie_file("youtube")
+    if not effective_cookie or not os.path.isfile(effective_cookie):
+        return
+    if not is_authenticated_youtube_cookie_file(effective_cookie):
+        return
+    if _load_playlists_disk_cache(effective_cookie):
+        return
+
+    def _worker() -> None:
+        try:
+            fast_items = _fetch_youtube_playlists_fast(effective_cookie)
+            if fast_items is not None:
+                merged = _default_youtube_playlists() + fast_items
+                _USER_PLAYLISTS_CACHE[effective_cookie] = (time.monotonic(), merged)
+                _save_playlists_disk_cache(effective_cookie, merged)
+        except Exception:
+            pass
+
+    threading.Thread(target=_worker, name="haustus-yt-pl-prefetch", daemon=True).start()
+
+
+def choose_youtube_playlist_to_download(cookie_file: str | None = None, fetch_account_now: bool = False) -> str | None:
     """Prompt user to select YouTube playlist without blocking menu startup."""
-    default_playlists = [
-        {"id": "WL", "title": "Watch Later (WL)", "desc": "Official YouTube Watch Later queue", "url": "https://www.youtube.com/playlist?list=WL"},
-        {"id": "LL", "title": "Liked Videos (LL)", "desc": "All videos you have liked on YouTube", "url": "https://www.youtube.com/playlist?list=LL"},
-    ]
+    default_playlists = _default_youtube_playlists()
     effective_cookie = cookie_file or config_mgr.get_effective_cookie_file("youtube")
     cache_key = effective_cookie or ""
     playlists: list[dict] = list(default_playlists)
 
     cached = _USER_PLAYLISTS_CACHE.get(cache_key)
-    if fetch_account_now or (cached and (time.monotonic() - cached[0]) < _USER_PLAYLISTS_TTL):
-        if cached and not fetch_account_now and (time.monotonic() - cached[0]) < _USER_PLAYLISTS_TTL:
-            playlists = cached[1]
-        else:
-            playlists = fetch_youtube_user_playlists(cookie_file=effective_cookie)
-            _USER_PLAYLISTS_CACHE[cache_key] = (time.monotonic(), playlists)
+    has_fresh_cache = bool(cached and (time.monotonic() - cached[0]) < _USER_PLAYLISTS_TTL)
+    if not has_fresh_cache and effective_cookie and not fetch_account_now:
+        disk_hit = _load_playlists_disk_cache(effective_cookie)
+        if disk_hit:
+            cached = (time.monotonic(), disk_hit)
+            _USER_PLAYLISTS_CACHE[cache_key] = cached
+            has_fresh_cache = True
+
+    if fetch_account_now:
+        playlists = fetch_youtube_user_playlists(cookie_file=effective_cookie, force_refresh=True)
+        cached = (time.monotonic(), playlists)
+        has_fresh_cache = True
+    elif has_fresh_cache and cached is not None:
+        playlists = cached[1]
 
     while True:
         opts = []
@@ -486,11 +715,12 @@ def choose_youtube_playlist_to_download(cookie_file: str = None, fetch_account_n
                 "desc": pl["desc"],
                 "value": pl["url"],
             })
-        if effective_cookie and not cached:
+        if effective_cookie:
+            load_title = "[REFRESH] Refresh My Account Playlists" if has_fresh_cache else "[LOAD] Fetch My Account Playlists"
             opts.append({
                 "key": assign_menu_hotkey(len(opts) + 1),
-                "title": "[LOAD] Fetch My Account Playlists",
-                "desc": "Query YouTube for your saved & created playlists (cached 10 min)",
+                "title": load_title,
+                "desc": "Query YouTube for your saved & created playlists (cached 30 min)",
                 "value": "load_account",
             })
         opts.append({
@@ -510,9 +740,9 @@ def choose_youtube_playlist_to_download(cookie_file: str = None, fetch_account_n
         if chosen in ("cancel", "0"):
             return None
         if chosen == "load_account":
-            playlists = fetch_youtube_user_playlists(cookie_file=effective_cookie)
+            playlists = fetch_youtube_user_playlists(cookie_file=effective_cookie, force_refresh=True)
             cached = (time.monotonic(), playlists)
-            _USER_PLAYLISTS_CACHE[cache_key] = cached
+            has_fresh_cache = True
             continue
         if chosen == "custom":
             url = ask_input("[bold green]Enter YouTube Playlist URL[/bold green]")
