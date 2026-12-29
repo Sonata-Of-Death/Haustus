@@ -206,7 +206,37 @@ def interactive_menu():
 
             run_doctor_menu()
 
+def _handle_self_update(force: bool = False) -> None:
+    """Check PyPI and upgrade haustus from CLI."""
+    from core.updater import get_current_version, run_self_update
+
+    console.print(f"[bold {A7_SIGNAL}][UPDATE][/bold {A7_SIGNAL}] Checking for updates (current: v{get_current_version()})...")
+    ok, msg = run_self_update(force=force)
+    if ok:
+        console.print(f"[bold {A7_OK}][OK][/bold {A7_OK}] {msg}")
+        return
+    console.print(f"[bold {A7_DANGER}][-][/bold {A7_DANGER}] {msg}")
+    sys.exit(1)
+
+
 def main():
+    if len(sys.argv) >= 2 and sys.argv[1].lower() == "update":
+        upd_parser = argparse.ArgumentParser(
+            prog="haustus update",
+            description="Upgrade Haustus to the latest release from PyPI.",
+        )
+        upd_parser.add_argument(
+            "-f",
+            "--force",
+            action="store_true",
+            help="Reinstall or upgrade from PyPI even if already up to date or running from source",
+        )
+        upd_args = upd_parser.parse_args(sys.argv[2:])
+        configure_logging(debug=False)
+        install_crash_hook()
+        _handle_self_update(force=upd_args.force)
+        return
+
     default_out_dir = config_mgr.get_default_output_dir()
     parser = argparse.ArgumentParser(
         description="Haustus: High-performance bulk media downloader supporting 11 specialized platforms (Instagram, TikTok, YouTube, X, SoundCloud, Reddit, Facebook, Pinterest, Twitch, Threads, Spotify) and universal download for 1000+ websites and direct media streams."
@@ -285,6 +315,7 @@ def main():
     parser.add_argument("--sponsorblock", nargs="?", const="sponsors_only", default=None, choices=["disabled", "sponsors_only", "all_non_music"], help="SponsorBlock segment removal mode (sponsors_only, all_non_music, disabled)")
     parser.add_argument("--doctor", action="store_true", help="Run system diagnostics, export sanitized .zip support bundle, and exit")
     parser.add_argument("--doctor-output", default=None, help="Optional output directory or .zip file path for --doctor support bundle")
+    parser.add_argument("--update", action="store_true", help="Check PyPI and upgrade Haustus to the latest version")
     parser.add_argument("--check-sessions", action="store_true", help="Verify saved cookie session health across all platforms and exit")
     parser.add_argument("--dry-run", action="store_true", help="Preview batch archive status without downloading")
     parser.add_argument("--watch", action="store_true", help="Launch interactive Clipboard Watcher queue")
@@ -305,6 +336,10 @@ def main():
         zip_path, diag = export_doctor_bundle(config_mgr, output_path=args.doctor_output)
         cli_logger.info("Doctor support bundle exported to %s", zip_path)
         print_doctor_report(diag, zip_path=zip_path)
+        return
+
+    if args.update:
+        _handle_self_update(force=False)
         return
 
     if args.check_sessions:
