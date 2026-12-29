@@ -70,7 +70,8 @@ class TestPyPIUpdateNotifier(unittest.TestCase):
                     "current": "1.1.0",
                     "latest": "1.2.0",
                     "url": "https://pypi.org/project/haustus/1.2.0/",
-                    "command": updater.get_upgrade_command(),
+                    "command": "haustus update",
+                    "fallback_command": updater.get_upgrade_command(),
                 },
             )
             self.assertEqual(updater.get_available_update(), first)
@@ -115,18 +116,134 @@ class TestPyPIUpdateNotifier(unittest.TestCase):
             self.assertTrue(kwargs.get("daemon"))
             mock_thread.return_value.start.assert_called_once()
 
-    def test_get_upgrade_command_pipx_and_pip(self):
+    def test_get_upgrade_command_pipx_uv_and_pip(self):
         with mock.patch("core.updater.sys.prefix", r"C:\Users\Adham\pipx\venvs\haustus"):
             self.assertEqual(updater.get_upgrade_command(), "pipx upgrade haustus")
 
         with mock.patch("core.updater.sys.prefix", "/home/user/.local/pipx/venvs/haustus"):
             self.assertEqual(updater.get_upgrade_command(), "pipx upgrade haustus")
 
+        with mock.patch("core.updater.sys.prefix", "/home/user/.local/share/uv/tools/haustus"):
+            self.assertEqual(updater.get_upgrade_command(), "uv tool upgrade haustus")
+
         with mock.patch("core.updater.sys.prefix", "/usr/local"):
             self.assertEqual(updater.get_upgrade_command(), "pip install -U haustus")
 
         with mock.patch("core.updater.sys.prefix", r"C:\project\.venv"):
             self.assertEqual(updater.get_upgrade_command(), "pip install -U haustus")
+
+    def test_detect_install_method_and_build_argv(self):
+        with mock.patch("core.updater.sys.prefix", "/home/u/.local/pipx/venvs/haustus"):
+            self.assertEqual(updater.detect_install_method(), "pipx")
+            with mock.patch("core.updater.shutil.which", return_value="/usr/bin/pipx"):
+                self.assertEqual(updater.build_upgrade_argv(), ["pipx", "upgrade", "haustus"])
+            with mock.patch("core.updater.shutil.which", return_value=None):
+                self.assertEqual(
+                    updater.build_upgrade_argv(),
+                    [sys.executable, "-m", "pip", "install", "--upgrade", "haustus"],
+                )
+
+        with mock.patch("core.updater.sys.prefix", "/home/u/.local/share/uv/tools/haustus"):
+            self.assertEqual(updater.detect_install_method(), "uv")
+            with mock.patch("core.updater.shutil.which", return_value="/usr/bin/uv"):
+                self.assertEqual(updater.build_upgrade_argv(), ["uv", "tool", "upgrade", "haustus"])
+
+        with (
+            mock.patch("core.updater.sys.prefix", "/usr/local"),
+            mock.patch("core.updater.__file__", "/usr/local/lib/python3.12/site-packages/core/updater.py"),
+        ):
+            self.assertEqual(updater.detect_install_method(), "pip")
+            self.assertEqual(
+                updater.build_upgrade_argv(),
+                [sys.executable, "-m", "pip", "install", "--upgrade", "haustus"],
+            )
+
+        with (
+            mock.patch("core.updater.sys.prefix", "/usr/local"),
+            mock.patch("core.updater.__file__", "/repo/core/updater.py"),
+            mock.patch("core.updater.os.path.exists", return_value=True),
+        ):
+            self.assertEqual(updater.detect_install_method(), "editable")
+
+    def test_run_self_update_already_up_to_date(self):
+        with (
+            mock.patch("core.updater._get_private_state_dir", return_value=self.cache_dir),
+            mock.patch("core.updater.get_current_version", return_value="1.4.0"),
+            mock.patch("core.updater._fetch_pypi_latest", return_value=("1.4.0", "https://pypi.org/project/haustus/1.4.0/")),
+            mock.patch("core.updater.subprocess.run") as mock_run,
+        ):
+            ok, msg = updater.run_self_update(force=False)
+        self.assertTrue(ok)
+        self.assertIn("already up to date", msg.lower())
+        mock_run.assert_not_called()
+
+    def test_run_self_update_editable_requires_force(self):
+        with (
+            mock.patch("core.updater._get_private_state_dir", return_value=self.cache_dir),
+            mock.patch("core.updater.get_current_version", return_value="1.3.0"),
+            mock.patch("core.updater._fetch_pypi_latest", return_value=("1.4.0", "https://pypi.org/project/haustus/1.4.0/")),
+            mock.patch("core.updater.detect_install_method", return_value="editable"),
+            mock.patch("core.updater.subprocess.run") as mock_run,
+        ):
+            ok, msg = updater.run_self_update(force=False)
+        self.assertFalse(ok)
+        self.assertIn("git pull", msg)
+        mock_run.assert_not_called()
+
+    def test_run_self_update_success_clears_cache(self):
+        cache_file = os.path.join(self.cache_dir, "update_check.json")
+        with open(cache_file, "w", encoding="utf-8") as f:
+            json.dump({"checked_at": time.time(), "latest": "1.5.0"}, f)
+        proc = mock.MagicMock(returncode=0, stdout="Successfully installed haustus-1.5.0", stderr="")
+        with (
+            mock.patch("core.updater._get_private_state_dir", return_value=self.cache_dir),
+            mock.patch("core.updater.get_current_version", return_value="1.4.0"),
+            mock.patch("core.updater._fetch_pypi_latest", return_value=("1.5.0", "https://pypi.org/project/haustus/1.5.0/")),
+            mock.patch("core.updater.detect_install_method", return_value="pip"),
+            mock.patch("core.updater.subprocess.run", return_value=proc) as mock_run,
+        ):
+            ok, msg = updater.run_self_update(force=False)
+        self.assertTrue(ok)
+        self.assertIn("v1.4.0", msg)
+        self.assertIn("v1.5.0", msg)
+        self.assertFalse(os.path.exists(cache_file))
+        self.assertIsNone(updater.get_available_update())
+        mock_run.assert_called_once()
+
+    def test_run_self_update_windows_lock_error(self):
+        proc = mock.MagicMock(
+            returncode=1,
+            stdout="",
+            stderr="ERROR: [WinError 32] The process cannot access the file because it is being used by another process: 'haustus.exe'",
+        )
+        with (
+            mock.patch("core.updater._get_private_state_dir", return_value=self.cache_dir),
+            mock.patch("core.updater.get_current_version", return_value="1.4.0"),
+            mock.patch("core.updater._fetch_pypi_latest", return_value=("1.5.0", "https://pypi.org/project/haustus/1.5.0/")),
+            mock.patch("core.updater.detect_install_method", return_value="pip"),
+            mock.patch("core.updater.subprocess.run", return_value=proc),
+        ):
+            ok, msg = updater.run_self_update(force=False)
+        self.assertFalse(ok)
+        self.assertIn("locked", msg.lower())
+        self.assertIn(updater.get_upgrade_command(), msg)
+
+    def test_cli_update_subcommand_and_flag(self):
+        import haustus
+
+        for argv, expected_force in (
+            (["haustus", "update"], False),
+            (["haustus", "update", "--force"], True),
+            (["haustus", "--update"], False),
+        ):
+            with (
+                mock.patch.object(sys, "argv", argv),
+                mock.patch("core.updater.run_self_update", return_value=(True, "ok")) as mock_upd,
+                mock.patch("haustus.configure_logging"),
+                mock.patch("haustus.install_crash_hook"),
+            ):
+                haustus.main()
+            mock_upd.assert_called_once_with(force=expected_force)
 
     def test_worldline_version_formatting(self):
         from core.constants import _format_worldline, _resolve_worldline
