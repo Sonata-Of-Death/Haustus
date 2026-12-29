@@ -1,33 +1,94 @@
 """Media post-processing and transcoding suite."""
 import base64
+import importlib
+import importlib.util
 import json
 import os
 import shutil
 import subprocess
-from typing import Optional
+from typing import Any, Optional
 
 from .logging_utils import get_logger
 
 logger = get_logger(__name__)
 
-try:
-    from mutagen.flac import FLAC, Picture
-    from mutagen.id3 import APIC, ID3, TALB, TCON, TIT2, TPE1, USLT
-    from mutagen.mp3 import MP3
-    from mutagen.mp4 import MP4, MP4Cover
-    from mutagen.oggopus import OggOpus
-    from mutagen.wave import WAVE
-    MUTAGEN_AVAILABLE = True
-except ImportError:
-    MUTAGEN_AVAILABLE = False
+MUTAGEN_AVAILABLE = importlib.util.find_spec("mutagen") is not None
+
+_LAZY_MUTAGEN: dict[str, str] = {
+    "FLAC": "mutagen.flac",
+    "Picture": "mutagen.flac",
+    "APIC": "mutagen.id3",
+    "ID3": "mutagen.id3",
+    "TALB": "mutagen.id3",
+    "TCON": "mutagen.id3",
+    "TIT2": "mutagen.id3",
+    "TPE1": "mutagen.id3",
+    "USLT": "mutagen.id3",
+    "MP3": "mutagen.mp3",
+    "MP4": "mutagen.mp4",
+    "MP4Cover": "mutagen.mp4",
+    "OggOpus": "mutagen.oggopus",
+    "WAVE": "mutagen.wave",
+}
+
+
+def __getattr__(name: str) -> Any:
+    mod_name = _LAZY_MUTAGEN.get(name)
+    if mod_name is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    val = getattr(importlib.import_module(mod_name), name)
+    globals()[name] = val
+    return val
+
+
+def _mutagen_cls(name: str) -> Any:
+    if name in globals():
+        return globals()[name]
+    return __getattr__(name)
+
 
 class MediaMaestro:
     """Media post-processing suite."""
 
-    def __init__(self, ffmpeg_bin: Optional[str] = None):
-        self.ffmpeg = ffmpeg_bin or self._find_ffmpeg()
-        self.ffprobe = self._find_ffprobe()
-        self.hw_accel = self._detect_hardware_encoder()
+    def __init__(self, ffmpeg_bin: Optional[str] = None, lazy: bool = False):
+        self._ffmpeg: Optional[str] = ffmpeg_bin
+        self._ffprobe: Optional[str] = None
+        self._hw_accel: Optional[str] = None
+        if not lazy:
+            if self._ffmpeg is None:
+                self._ffmpeg = self._find_ffmpeg()
+            self._ffprobe = self._find_ffprobe()
+            self._hw_accel = self._detect_hardware_encoder()
+
+    @property
+    def ffmpeg(self) -> str:
+        if self._ffmpeg is None:
+            self._ffmpeg = self._find_ffmpeg()
+        return self._ffmpeg
+
+    @ffmpeg.setter
+    def ffmpeg(self, value: str) -> None:
+        self._ffmpeg = value
+
+    @property
+    def ffprobe(self) -> str:
+        if self._ffprobe is None:
+            self._ffprobe = self._find_ffprobe()
+        return self._ffprobe
+
+    @ffprobe.setter
+    def ffprobe(self, value: str) -> None:
+        self._ffprobe = value
+
+    @property
+    def hw_accel(self) -> str:
+        if self._hw_accel is None:
+            self._hw_accel = self._detect_hardware_encoder()
+        return self._hw_accel
+
+    @hw_accel.setter
+    def hw_accel(self, value: str) -> None:
+        self._hw_accel = value
 
     def _find_ffmpeg(self) -> str:
         """Locate portable imageio-ffmpeg or system FFmpeg executable."""
@@ -353,6 +414,9 @@ class MediaMaestro:
         lyrics: Optional[str],
     ) -> bool:
         """Write ID3v2.4 metadata tags to an MP3 file."""
+        from mutagen.id3 import APIC, ID3, TALB, TCON, TIT2, TPE1, USLT
+        from mutagen.mp3 import MP3
+
         audio = MP3(audio_path, ID3=ID3)
         try:
             audio.add_tags()
@@ -378,6 +442,8 @@ class MediaMaestro:
         self, audio_path: str, title: str, artist: str, album: str, cover_image_path: Optional[str]
     ) -> bool:
         """Write MP4 atoms to an M4A/MP4 audio file."""
+        from mutagen.mp4 import MP4, MP4Cover
+
         mp4 = MP4(audio_path)
         mp4["\xa9nam"] = [title]
         mp4["\xa9ART"] = [artist]
@@ -395,6 +461,8 @@ class MediaMaestro:
         self, audio_path: str, title: str, artist: str, album: str, cover_image_path: Optional[str]
     ) -> bool:
         """Write Vorbis comments and optional picture block to a FLAC file."""
+        from mutagen.flac import FLAC, Picture
+
         flac = FLAC(audio_path)
         flac["title"] = title
         flac["artist"] = artist
@@ -413,14 +481,17 @@ class MediaMaestro:
         self, audio_path: str, title: str, artist: str, album: str, cover_image_path: Optional[str]
     ) -> bool:
         """Write Vorbis comments and optional picture block to an Opus file."""
-        audio = OggOpus(audio_path)
+        ogg_opus_cls = _mutagen_cls("OggOpus")
+        picture_cls = _mutagen_cls("Picture")
+
+        audio = ogg_opus_cls(audio_path)
         audio["title"] = title
         audio["artist"] = artist
         audio["album"] = album
         if cover_image_path and os.path.isfile(cover_image_path):
             with open(cover_image_path, "rb") as img:
                 img_data = img.read()
-            pic = Picture()
+            pic = picture_cls()
             pic.type = 3
             pic.mime = "image/png" if cover_image_path.lower().endswith(".png") else "image/jpeg"
             pic.desc = "Cover Art"
@@ -439,6 +510,9 @@ class MediaMaestro:
         lyrics: Optional[str],
     ) -> bool:
         """Write ID3 tags and optional cover art to a WAV file."""
+        from mutagen.id3 import APIC, TALB, TCON, TIT2, TPE1, USLT
+        from mutagen.wave import WAVE
+
         wav = WAVE(audio_path)
         try:
             wav.add_tags()
@@ -505,6 +579,8 @@ class MediaMaestro:
             return False
 
         try:
+            from mutagen.mp4 import MP4, MP4Cover
+
             mp4 = MP4(video_path)
             mp4["\xa9nam"] = [title]
             mp4["\xa9ART"] = [artist]

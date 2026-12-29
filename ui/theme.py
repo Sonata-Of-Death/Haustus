@@ -1,5 +1,6 @@
 """Theme tokens and terminal helpers."""
 import os
+import shutil
 import sys
 from typing import Any
 
@@ -50,12 +51,30 @@ THEME = Theme({
 
 console = Console(theme=THEME, force_terminal=True, legacy_windows=False)
 
-FFMPEG_EXE = None
-try:
-    import imageio_ffmpeg
-    FFMPEG_EXE = imageio_ffmpeg.get_ffmpeg_exe()
-except Exception:
-    pass
+_FFMPEG_CACHE: str | None = None
+_FFMPEG_RESOLVED = False
+
+
+def get_ffmpeg_exe() -> str | None:
+    """Resolve FFmpeg path lazily, preferring system PATH before importing imageio_ffmpeg."""
+    global _FFMPEG_CACHE, _FFMPEG_RESOLVED
+    if not _FFMPEG_RESOLVED:
+        found = shutil.which("ffmpeg")
+        if not found:
+            try:
+                import imageio_ffmpeg
+                found = imageio_ffmpeg.get_ffmpeg_exe()
+            except Exception:
+                found = None
+        _FFMPEG_CACHE = found
+        _FFMPEG_RESOLVED = True
+    return _FFMPEG_CACHE
+
+
+def __getattr__(name: str) -> Any:
+    if name == "FFMPEG_EXE":
+        return get_ffmpeg_exe()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 _breadcrumb_stack: list[str] = ["Main Menu"]
 _last_session_logs: list[tuple[str, str]] = []
@@ -173,7 +192,7 @@ def render_screen(
     crumb_text.append(breadcrumb, style=f"bold {A7_TEXT}")
 
     chips = Text()
-    if FFMPEG_EXE:
+    if get_ffmpeg_exe():
         chips.append("FFMPEG ", style=f"dim {A7_MUTED}")
         chips.append("[OK]", style=f"bold {A7_OK}")
     else:
@@ -219,7 +238,7 @@ def render_banner() -> Panel:
     from core.updater import get_available_update
 
     status_parts = []
-    if FFMPEG_EXE:
+    if get_ffmpeg_exe():
         status_parts.append(f"[bold {A7_OK}]FFMPEG [OK][/bold {A7_OK}]")
     else:
         status_parts.append(f"[bold {A7_DANGER}]FFMPEG [MISSING][/bold {A7_DANGER}]")
