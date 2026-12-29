@@ -16,6 +16,8 @@ from features.settings_menu import (
     manage_quality_menu,
     manage_speed_limiter_menu,
     render_current_settings_panel,
+    render_session_health_table,
+    run_session_health_check,
 )
 
 __all__ = [
@@ -35,4 +37,6 @@ __all__ = [
     "manage_quality_menu",
     "manage_speed_limiter_menu",
     "render_current_settings_panel",
+    "render_session_health_table",
+    "run_session_health_check",
 ]

@@ -322,6 +322,7 @@ def main():
     parser.add_argument("--no-archive", action="store_true", help="Force ignoring download history archive (re-download everything)")
     parser.add_argument("--sponsorblock", nargs="?", const="sponsors_only", default=None, choices=["disabled", "sponsors_only", "all_non_music"], help="SponsorBlock segment removal mode (sponsors_only, all_non_music, disabled)")
     parser.add_argument("--doctor", action="store_true", help="Run system diagnostics and exit")
+    parser.add_argument("--check-sessions", action="store_true", help="Verify saved cookie session health across all platforms and exit")
     parser.add_argument("--dry-run", action="store_true", help="Preview batch archive status without downloading")
     parser.add_argument("--watch", action="store_true", help="Launch interactive Clipboard Watcher queue")
     parser.add_argument("--retry-failed", action="store_true", help="Retry all failed URLs recorded in failed_urls.txt")
@@ -345,6 +346,12 @@ def main():
             diag.get("output_dir_writable"),
         )
         _print_doctor_report(diag)
+        return
+
+    if args.check_sessions:
+        from features.settings import run_session_health_check
+
+        run_session_health_check(config_mgr)
         return
 
     if args.speed_limit:

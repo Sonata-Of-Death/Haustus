@@ -2,6 +2,8 @@
 from core.cookie_store import (
     COOKIE_SPECS,
     PlatformCookieSpec,
+    SessionHealthResult,
+    check_all_sessions_health,
     clean_dummy_cookie_profiles,
     detect_account_username,
     get_effective_facebook_cookie_file,
@@ -51,6 +53,8 @@ from core.cookie_store import (
 __all__ = [
     "COOKIE_SPECS",
     "PlatformCookieSpec",
+    "SessionHealthResult",
+    "check_all_sessions_health",
     "clean_dummy_cookie_profiles",
     "detect_account_username",
     "get_effective_facebook_cookie_file",

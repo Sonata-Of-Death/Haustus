@@ -5,7 +5,11 @@ from features.settings_menu.behavior import (
     manage_metadata_menu,
     manage_speed_limiter_menu,
 )
-from features.settings_menu.cookies import manage_cookies_menu
+from features.settings_menu.cookies import (
+    manage_cookies_menu,
+    render_session_health_table,
+    run_session_health_check,
+)
 from features.settings_menu.overview import (
     manage_configuration_menu,
     render_current_settings_panel,
@@ -41,4 +45,6 @@ __all__ = [
     "manage_quality_menu",
     "manage_speed_limiter_menu",
     "render_current_settings_panel",
+    "render_session_health_table",
+    "run_session_health_check",
 ]

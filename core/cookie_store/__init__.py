@@ -1,4 +1,5 @@
 """Modular cookie storage, normalization, verification, and resolution package."""
+from core.cookie_store.health import SessionHealthResult, check_all_sessions_health
 from core.cookie_store.identity import detect_account_username
 from core.cookie_store.netscape import (
     clean_dummy_cookie_profiles,
@@ -53,6 +54,8 @@ from core.cookie_store.verifiers import (
 __all__ = [
     "COOKIE_SPECS",
     "PlatformCookieSpec",
+    "SessionHealthResult",
+    "check_all_sessions_health",
     "clean_dummy_cookie_profiles",
     "detect_account_username",
     "get_effective_facebook_cookie_file",

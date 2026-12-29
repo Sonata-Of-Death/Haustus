@@ -3,9 +3,13 @@ import os
 import time
 from collections.abc import Callable
 
+from rich.table import Table
+
 from core.config import ConfigManager
-from core.constants import A7_SIGNAL, assign_menu_hotkey
+from core.constants import A7_BRASS, A7_DANGER, A7_MUTED, A7_OK, A7_SIGNAL, A7_TEXT, assign_menu_hotkey
 from core.cookies import (
+    SessionHealthResult,
+    check_all_sessions_health,
     detect_account_username,
     normalize_platform_key,
     prepare_platform_cookies,
@@ -29,7 +33,7 @@ from ui.components import (
     pause_prompt,
     select_platform_grid,
 )
-from ui.theme import clear_terminal, console
+from ui.theme import BOX_STYLES, clear_terminal, console
 
 _SessionVerifier = Callable[[str], tuple[bool, str]]
 
@@ -118,6 +122,64 @@ def _verify_platform_profiles(plat: str, profiles: list[dict[str, str]]) -> None
     pause_prompt("Press [Enter] to continue...")
 
 
+def render_session_health_table(results: list[SessionHealthResult]) -> Table:
+    """Build a Rich table summarizing saved session health statuses."""
+    tbl = Table(
+        title=f"[bold {A7_SIGNAL}]SESSION HEALTH REPORT ({len(results)} profiles)[/bold {A7_SIGNAL}]",
+        box=BOX_STYLES["normal"],
+        border_style=A7_SIGNAL,
+        header_style=f"bold {A7_BRASS}",
+        expand=True,
+    )
+    tbl.add_column("Platform", width=13, style=f"bold {A7_BRASS}")
+    tbl.add_column("Profile", width=18, style=f"{A7_TEXT}")
+    tbl.add_column("Default", width=8)
+    tbl.add_column("Status", width=10)
+    tbl.add_column("Details", ratio=1, style=f"{A7_TEXT}")
+    tbl.add_column("Latency", width=9, justify="right", style=f"dim {A7_MUTED}")
+
+    status_styles = {
+        "ACTIVE": f"bold {A7_OK}",
+        "EXPIRED": f"bold {A7_DANGER}",
+        "MISSING": f"bold {A7_DANGER}",
+        "ERROR": f"bold {A7_BRASS}",
+    }
+    for r in results:
+        st_style = status_styles.get(r.status, A7_TEXT)
+        tbl.add_row(
+            r.platform.title(),
+            r.profile_name,
+            "Yes" if r.is_default else "-",
+            f"[{st_style}][{r.status}][/{st_style}]",
+            r.detail,
+            f"{r.elapsed_ms}ms",
+        )
+    return tbl
+
+
+def run_session_health_check(cfg: ConfigManager, platform: str | None = None) -> list[SessionHealthResult]:
+    """Check health of saved cookie profiles concurrently and print a summary table."""
+    scope = platform.upper() if platform else "ALL PLATFORMS"
+    console.print(f"[bold {A7_SIGNAL}][*][/bold {A7_SIGNAL}] Checking session health for {scope}...")
+    results = check_all_sessions_health(cfg=cfg, platform=platform)
+    if not results:
+        console.print(f"[{A7_MUTED}][INFO] No saved cookie profiles found (running in public mode).[/{A7_MUTED}]")
+        return []
+    console.print()
+    console.print(render_session_health_table(results))
+    active_cnt = sum(1 for r in results if r.status == "ACTIVE")
+    expired_cnt = sum(1 for r in results if r.status == "EXPIRED")
+    missing_cnt = sum(1 for r in results if r.status == "MISSING")
+    error_cnt = sum(1 for r in results if r.status == "ERROR")
+    console.print(
+        f"[bold {A7_OK}]Active: {active_cnt}[/bold {A7_OK}]  |  "
+        f"[bold {A7_DANGER}]Expired: {expired_cnt}[/bold {A7_DANGER}]  |  "
+        f"[bold {A7_DANGER}]Missing: {missing_cnt}[/bold {A7_DANGER}]  |  "
+        f"[dim {A7_MUTED}]Errors: {error_cnt}[/dim {A7_MUTED}]\n"
+    )
+    return results
+
+
 def _handle_cookie_action(cfg: ConfigManager, plat: str, act: str) -> None:
     profiles = cfg.get_cookie_profiles(plat)
     def_name = cfg.get_default_cookie_profile_name(plat)
@@ -166,6 +228,9 @@ def _handle_cookie_action(cfg: ConfigManager, plat: str, act: str) -> None:
         cfg.set_cookie_policy(new_pol)
         console.print(f"[bold green][OK] Cookie strategy updated to: {new_pol}[/bold green]")
         time.sleep(0.5)
+    elif act == "health_all":
+        run_session_health_check(cfg, platform=None)
+        pause_prompt("Press [Enter] to continue...")
 
 
 def manage_cookies_menu(cfg: ConfigManager) -> None:
@@ -190,6 +255,7 @@ def manage_cookies_menu(cfg: ConfigManager) -> None:
                 {"key": "5", "title": "[VERIFY] Verify Session Validity", "desc": "Test connection and authentication status", "value": "verify"},
                 {"key": "6", "title": "[TUTORIAL] View How-To Guide", "desc": "Step-by-step retrieval instructions", "value": "tutorial"},
                 {"key": "7", "title": f"[POLICY] Cookie Strategy ({cfg.get_cookie_policy()})", "desc": "Toggle public_first (try anon first) vs always_use_cookies", "value": "policy"},
+                {"key": "8", "title": "[HEALTH] Check All Sessions Health", "desc": "Concurrently verify saved cookie sessions across all 11 platforms", "value": "health_all"},
                 {"key": "0", "title": "[BACK] Back to Platforms", "desc": "Return to platform selection", "value": "back"},
             ]
             act = interactive_select(
