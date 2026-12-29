@@ -125,6 +125,7 @@ def _resolve_subscription_options(
         "subtitles": preset.subtitles if preset else False,
         "split_chapters": preset.split_chapters if preset else False,
         "normalize": preset.normalize if preset else False,
+        "organize_mode": preset.organize_mode if preset else None,
         "smart_filters": smart_filters,
     }
 
@@ -199,6 +200,7 @@ def sync_subscription(
         subtitles=opts["subtitles"],
         split_chapters=opts["split_chapters"],
         normalize=opts["normalize"],
+        organize_mode=opts["organize_mode"],
         smart_filters=opts["smart_filters"],
     )
     dl_ok, dl_skip, dl_fail = res if res else (0, 0, len(pending_urls))

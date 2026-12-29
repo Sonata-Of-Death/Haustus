@@ -21,11 +21,12 @@ def manage_metadata_menu(cfg: ConfigManager) -> None:
             {"key": "3", "title": "Always No", "desc": "Never embed cover art or metadata (fastest raw files)", "value": "always_no"},
             {"key": "0", "title": "[BACK] Return to Settings Menu", "desc": "Save and return", "value": "back"},
         ]
+        meta_idx = 1 if cur is True else (2 if cur is False else 0)
         bc = f"Settings  >  Metadata{f'  ({status_msg})' if status_msg else ''}"
         pick = interactive_select(
             f"AUTO METADATA CONFIGURATION [Current: {cur_desc}]",
             meta_opts,
-            default_index=0,
+            default_index=meta_idx,
             border_style=A7_SIGNAL,
             breadcrumb=bc,
         )
@@ -89,11 +90,13 @@ def manage_speed_limiter_menu(cfg: ConfigManager) -> None:
             {"key": "6", "title": f"Concurrent Workers: [{cur_w}]", "desc": "Parallel video downloads (1-8; default 1)", "value": "workers"},
             {"key": "0", "title": "[BACK] Return to Settings Menu", "desc": "Save and return", "value": "back"},
         ]
+        cur_spd_raw = cfg.get_default_speed_limit()
+        spd_idx = {"2M": 1, "5M": 2, "10M": 3}.get(str(cur_spd_raw or "").upper(), 0 if not cur_spd_raw else 4)
         bc = f"Settings  >  Speed & Workers{f'  ({status_msg})' if status_msg else ''}"
         pick = interactive_select(
             f"SPEED LIMITER & WORKERS [Limit: {cur_spd} | Workers: {cur_w}]",
             spd_opts,
-            default_index=0,
+            default_index=spd_idx,
             border_style=A7_SIGNAL,
             breadcrumb=bc,
         )
@@ -146,6 +149,7 @@ def manage_archive_menu(cfg: ConfigManager) -> None:
         if pick in ("back", "cancel", "0"):
             break
         if pick == "bulk":
+            bulk_idx = {"always": 0, "disabled": 1, "prompt": 2}.get(cur_bulk, 0)
             sub_pick = interactive_select(
                 "BULK DOWNLOADS HISTORY MODE",
                 [
@@ -154,7 +158,7 @@ def manage_archive_menu(cfg: ConfigManager) -> None:
                     {"key": "3", "title": "Prompt Each Time", "desc": "Ask before starting each collection/channel/playlist task", "value": "prompt"},
                     {"key": "0", "title": "[BACK] Cancel", "desc": "Keep current setting", "value": "cancel"},
                 ],
-                default_index=0,
+                default_index=bulk_idx,
                 border_style=A7_SIGNAL,
                 breadcrumb="Settings  >  History  >  Bulk",
             )
@@ -162,6 +166,7 @@ def manage_archive_menu(cfg: ConfigManager) -> None:
                 cfg.set_archive_bulk_mode(sub_pick)
                 status_msg = f"[OK] Bulk history: {sub_pick}"
         elif pick == "single":
+            single_idx = {"disabled": 0, "always": 1, "prompt": 2}.get(cur_single, 0)
             sub_pick = interactive_select(
                 "SINGLE DOWNLOADS HISTORY MODE",
                 [
@@ -170,7 +175,7 @@ def manage_archive_menu(cfg: ConfigManager) -> None:
                     {"key": "3", "title": "Prompt Each Time", "desc": "Ask before downloading single videos or direct links", "value": "prompt"},
                     {"key": "0", "title": "[BACK] Cancel", "desc": "Keep current setting", "value": "cancel"},
                 ],
-                default_index=0,
+                default_index=single_idx,
                 border_style=A7_SIGNAL,
                 breadcrumb="Settings  >  History  >  Single",
             )
@@ -178,6 +183,7 @@ def manage_archive_menu(cfg: ConfigManager) -> None:
                 cfg.set_archive_single_mode(sub_pick)
                 status_msg = f"[OK] Single history: {sub_pick}"
         elif pick == "missing":
+            miss_idx = {"prompt": 0, "skip": 1, "redownload": 2}.get(cur_miss, 0)
             sub_pick = interactive_select(
                 "MISSING / DELETED FILE POLICY",
                 [
@@ -186,7 +192,7 @@ def manage_archive_menu(cfg: ConfigManager) -> None:
                     {"key": "3", "title": "Always Re-download", "desc": "Automatically re-download missing files without asking", "value": "redownload"},
                     {"key": "0", "title": "[BACK] Cancel", "desc": "Keep current setting", "value": "cancel"},
                 ],
-                default_index=0,
+                default_index=miss_idx,
                 border_style=A7_SIGNAL,
                 breadcrumb="Settings  >  History  >  Missing Policy",
             )

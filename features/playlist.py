@@ -61,6 +61,7 @@ def run_youtube_playlist_menu():
         normalize=pf.get("normalize", False),
         sponsorblock=pf.get("sponsorblock"),
         filename_template=pf.get("filename_template"),
+        organize_mode=pf.get("organize_mode"),
         workers=pf.get("workers"),
         cookie_policy=effective_policy,
     )

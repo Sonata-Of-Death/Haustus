@@ -5,6 +5,7 @@ from typing import Any, Callable
 
 import yt_dlp
 
+from core.config import parse_speed_limit_bytes
 from core.instances import config_mgr
 from core.naming import compile_ydl_outtmpl
 from core.urls import is_youtube_url
@@ -61,6 +62,7 @@ def build_ydl_options(
     verbose: bool = True,
     filename_template: str | None = None,
     split_chapters: bool = False,
+    speed_limit: str | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     """Build yt-dlp options dictionary and return (ydl_opts, filtered_urls)."""
     audio_lang = config_mgr.get_preferred_audio_lang()
@@ -112,6 +114,7 @@ def build_ydl_options(
         "_audio_lang": audio_lang,
         "_sponsorblock_pps": sb_pps,
         "_split_chapters_pps": ch_pps,
+        "_subtitle_pps": [],
         "_organize_mode": organize_mode,
         "_filename_template": active_tpl,
     }
@@ -140,13 +143,21 @@ def build_ydl_options(
         ydl_opts["subtitleslangs"] = config_mgr.get_preferred_sub_langs()
         ydl_opts["subtitlesformat"] = "srt/vtt/best"
         if mode == "video":
-            pps = list(pps) + [{"key": "FFmpegEmbedSubtitle"}]
+            sub_pps = [{"key": "FFmpegEmbedSubtitle"}]
+            ydl_opts["_subtitle_pps"] = sub_pps
+            pps = list(pps) + sub_pps
 
-    speed_limit_bytes = config_mgr.get_speed_limit_bytes()
+    effective_speed_str = speed_limit if speed_limit is not None else config_mgr.get_default_speed_limit()
+    speed_limit_bytes = (
+        parse_speed_limit_bytes(speed_limit)
+        if speed_limit is not None
+        else config_mgr.get_speed_limit_bytes()
+    )
     if speed_limit_bytes:
         ydl_opts["ratelimit"] = speed_limit_bytes
+        ydl_opts["_speed_limit_bytes"] = speed_limit_bytes
         if verbose:
-            spd_pref = config_mgr.get_default_speed_limit() or ""
+            spd_pref = effective_speed_str or ""
             console.print(f"[bold yellow][SPEED] Bandwidth throttle active: {spd_pref.upper()} max[/bold yellow]")
 
     filtered_urls = list(cleaned_urls)
@@ -192,9 +203,8 @@ def build_ydl_options(
             console.print("[bold yellow][PERF] aria2c 16-connection acceleration enabled[/bold yellow]")
         ydl_opts["external_downloader"] = "aria2c"
         aria_args = ["-s 16", "-x 16", "-k 1M", "-j 16", "--summary-interval=0", "--console-log-level=error", "--quiet=true"]
-        limit_str = config_mgr.get_default_speed_limit()
-        if limit_str and limit_str.lower() != "unlimited":
-            aria_args.append(f"--max-overall-download-limit={limit_str}")
+        if effective_speed_str and effective_speed_str.lower() not in ("unlimited", "none", "0"):
+            aria_args.append(f"--max-overall-download-limit={effective_speed_str}")
         ydl_opts["external_downloader_args"] = {"default": aria_args}
 
     if cookie_file and os.path.isfile(cookie_file):

@@ -48,11 +48,47 @@ def get_default_desktop_dir() -> str:
         desktop = os.path.expanduser("~")
     return os.path.join(desktop, "HaustusDownloads")
 
+def get_default_config_path() -> str:
+    """Return persistent per-user config.json path inside private state directory."""
+    return os.path.join(_get_private_state_dir("state"), DEFAULT_CONFIG_FILE)
+
+
+def parse_speed_limit_bytes(val: Optional[str]) -> Optional[int]:
+    """Convert speed limit string (e.g. '5M', '500K') to integer bytes/sec."""
+    if not val or str(val).lower().strip() in ("none", "unlimited", "0"):
+        return None
+    clean = str(val).strip().upper()
+    try:
+        if clean.endswith("M") or clean.endswith("MB") or clean.endswith("MIB"):
+            num = float(re.sub(r"[A-Z]", "", clean))
+            return int(num * 1024 * 1024)
+        if clean.endswith("K") or clean.endswith("KB") or clean.endswith("KIB"):
+            num = float(re.sub(r"[A-Z]", "", clean))
+            return int(num * 1024)
+        if clean.endswith("G") or clean.endswith("GB"):
+            num = float(re.sub(r"[A-Z]", "", clean))
+            return int(num * 1024 * 1024 * 1024)
+        return int(float(clean))
+    except Exception:
+        return None
+
+
 class ConfigManager:
     """Persistent configuration manager."""
 
-    def __init__(self, config_path: str = DEFAULT_CONFIG_FILE):
-        self.config_path = os.path.abspath(config_path)
+    def __init__(self, config_path: Optional[str] = None):
+        if config_path is None:
+            default_path = get_default_config_path()
+            legacy_cwd_path = os.path.abspath(DEFAULT_CONFIG_FILE)
+            if not os.path.isfile(default_path) and os.path.isfile(legacy_cwd_path):
+                try:
+                    os.makedirs(os.path.dirname(default_path), exist_ok=True)
+                    shutil.copy2(legacy_cwd_path, default_path)
+                except OSError:
+                    logger.debug("Suppressed error migrating legacy config.json", exc_info=True)
+            self.config_path = os.path.abspath(default_path)
+        else:
+            self.config_path = os.path.abspath(config_path)
         self.data: Dict[str, Any] = self._load()
         self._migrate_legacy_txt_files()
 
@@ -336,23 +372,7 @@ class ConfigManager:
 
     def get_speed_limit_bytes(self) -> Optional[int]:
         """Convert speed limit string (e.g. '5M', '500K') to integer bytes/sec."""
-        val = self.get_default_speed_limit()
-        if not val or str(val).lower().strip() in ("none", "unlimited", "0"):
-            return None
-        clean = str(val).strip().upper()
-        try:
-            if clean.endswith("M") or clean.endswith("MB") or clean.endswith("MIB"):
-                num = float(re.sub(r"[A-Z]", "", clean))
-                return int(num * 1024 * 1024)
-            elif clean.endswith("K") or clean.endswith("KB") or clean.endswith("KIB"):
-                num = float(re.sub(r"[A-Z]", "", clean))
-                return int(num * 1024)
-            elif clean.endswith("G") or clean.endswith("GB"):
-                num = float(re.sub(r"[A-Z]", "", clean))
-                return int(num * 1024 * 1024 * 1024)
-            return int(float(clean))
-        except Exception:
-            return None
+        return parse_speed_limit_bytes(self.get_default_speed_limit())
 
     def get_archive_bulk_mode(self) -> str:
         """Get duplicate check policy for bulk downloads."""

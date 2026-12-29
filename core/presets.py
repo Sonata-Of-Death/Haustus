@@ -284,6 +284,8 @@ class PresetManager:
             kwargs["output_dir"] = preset.output_dir
         if preset.filename_template:
             kwargs["filename_template"] = preset.filename_template
+        if preset.organize_mode:
+            kwargs["organize_mode"] = preset.organize_mode
         if preset.sponsorblock:
             kwargs["sponsorblock"] = preset.sponsorblock
         return kwargs

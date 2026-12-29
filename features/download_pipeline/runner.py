@@ -47,7 +47,7 @@ from ui.dashboard import (
     check_cancel_requested,
     interruptible_sleep,
 )
-from ui.quality import resolve_embed_metadata
+from ui.quality import format_audio_quality_label, resolve_embed_metadata
 from ui.theme import console, print_summary_table
 
 
@@ -108,6 +108,7 @@ def _run_parallel_batch(
     downloaded_files_batch: list[str],
     batch_dir_indexes: dict[str, DirectoryIndex],
     split_chapters: bool = False,
+    speed_limit: str | None = None,
 ) -> tuple[int, int, int, list[str], dict[str, dict[str, str]], bool]:
     """Execute batch downloads concurrently with one isolated yt-dlp + Session per worker."""
     state_lock = threading.Lock()
@@ -168,7 +169,8 @@ def _run_parallel_batch(
                 item_output_dir = output_dir
                 abs_item_output_dir = abs_output_dir
 
-            dashboard.start_slot(worker_id, index, title=display_name, platform=plat_name, mode=mode.upper(), quality=video_quality)
+            q_badge = format_audio_quality_label(audio_format, audio_quality) if mode == "audio" else video_quality
+            dashboard.start_slot(worker_id, index, title=display_name, platform=plat_name, mode=mode.upper(), quality=q_badge)
 
             with state_lock:
                 already_done = bool(
@@ -227,6 +229,7 @@ def _run_parallel_batch(
                 verbose=False,
                 filename_template=active_template,
                 split_chapters=split_chapters,
+                speed_limit=speed_limit,
             )
 
             _acquire_domain_limiter(limiters, url)
@@ -379,6 +382,8 @@ def download_urls(
     workers: int | None = None,
     filename_template: str | None = None,
     split_chapters: bool = False,
+    organize_mode: str | None = None,
+    speed_limit: str | None = None,
 ):
     """Batch download URLs across all supported platforms."""
     summary_fn = _facade_attr("print_summary_table", print_summary_table)
@@ -438,7 +443,7 @@ def download_urls(
         if cj:
             console.print(f"[bold green][OK] Loaded cookies from:[/bold green] [dim]{cookie_file}[/dim]")
 
-    organize_mode = config_mgr.get_organize_mode()
+    active_organize_mode = organize_mode if organize_mode in ("flat", "by_platform", "by_platform_and_creator") else config_mgr.get_organize_mode()
     downloaded_files_batch: list[str] = []
     batch_dir_indexes: dict[str, DirectoryIndex] = {}
 
@@ -460,13 +465,21 @@ def download_urls(
     was_cancelled = False
 
     if archive_path and archive_set and len(cleaned_urls) > 1:
-        dir_index = _get_dir_index(abs_output_dir)
         pending_cleaned: list[str] = []
         upfront_skipped = 0
         upfront_tokens: list[str] = []
         for u in cleaned_urls:
             plat, iid = extract_url_item_id(u)
-            if iid and is_archived(archive_set, iid, plat or "media", output_dir=abs_output_dir, mode=mode, prompt_missing=False, dir_index=dir_index):
+            check_dir = abs_output_dir
+            if active_organize_mode in ("by_platform", "by_platform_and_creator"):
+                detected_p = plat or detect_url_platform(u)
+                check_dir = resolve_organized_dir(
+                    abs_output_dir,
+                    "Media" if detected_p == "generic" else detected_p,
+                    mode="by_platform",
+                )
+            dir_index = _get_dir_index(check_dir)
+            if iid and is_archived(archive_set, iid, plat or "media", output_dir=check_dir, mode=mode, prompt_missing=False, dir_index=dir_index):
                 upfront_skipped += 1
                 skipped += 1
                 upfront_tokens.extend([u, iid])
@@ -498,7 +511,7 @@ def download_urls(
                 cleaned_urls=cleaned_urls, workers=active_workers,
                 output_dir=output_dir, abs_output_dir=abs_output_dir,
                 archive_path=archive_path, archive_set=archive_set,
-                organize_mode=organize_mode, active_template=active_template,
+                organize_mode=active_organize_mode, active_template=active_template,
                 mode=mode, video_quality=video_quality,
                 audio_format=audio_format, audio_quality=audio_quality,
                 delay=delay, embed_metadata=embed_metadata,
@@ -512,6 +525,7 @@ def download_urls(
                 add_arch_fn=add_arch_fn, disk_presence_fn=disk_presence_fn,
                 downloaded_files_batch=downloaded_files_batch,
                 batch_dir_indexes=batch_dir_indexes,
+                speed_limit=speed_limit,
             )
             successful += p_dl
             skipped += p_skip
@@ -532,7 +546,7 @@ def download_urls(
         ydl_logger = YtdlQuietLogger(dashboard)
         ydl_opts, cleaned_urls = build_ydl_options(
             cleaned_urls=cleaned_urls, abs_output_dir=abs_output_dir,
-            initial_plat=initial_plat, organize_mode=organize_mode,
+            initial_plat=initial_plat, organize_mode=active_organize_mode,
             mode=mode, video_quality=video_quality,
             audio_format=audio_format, audio_quality=audio_quality,
             embed_metadata=embed_metadata, sponsorblock=sponsorblock,
@@ -544,6 +558,7 @@ def download_urls(
             finished_collector=_collect_finished,
             filename_template=active_template,
             split_chapters=split_chapters,
+            speed_limit=speed_limit,
         )
 
         session = requests.Session()
@@ -581,12 +596,12 @@ def download_urls(
                     plat_name = detected_plat.capitalize() if detected_plat != "generic" else "Media"
                     display_name = f"{plat_name} {item_id}" if item_id else url
 
-                    if organize_mode in ("by_platform", "by_platform_and_creator"):
+                    if active_organize_mode in ("by_platform", "by_platform_and_creator"):
                         item_output_dir = resolve_organized_dir(abs_output_dir, "Media" if detected_plat == "generic" else detected_plat, mode="by_platform")
                         os.makedirs(item_output_dir, exist_ok=True)
                         abs_item_output_dir = item_output_dir
                         tmpl = resolve_ydl_outtmpl(
-                            abs_output_dir, detected_plat, organize_mode,
+                            abs_output_dir, detected_plat, active_organize_mode,
                             filename_template=active_template,
                             quality_hint=audio_quality if mode == "audio" else video_quality,
                         )
@@ -599,8 +614,9 @@ def download_urls(
                         item_output_dir = output_dir
                         abs_item_output_dir = abs_output_dir
 
+                    q_badge = format_audio_quality_label(audio_format, audio_quality) if mode == "audio" else video_quality
                     dashboard.set_batch(current=index, total=len(cleaned_urls), done=successful, skip=skipped, fail=failed)
-                    dashboard.start_item(index, title=display_name, platform=plat_name, mode=mode.upper(), quality=video_quality)
+                    dashboard.start_item(index, title=display_name, platform=plat_name, mode=mode.upper(), quality=q_badge)
 
                     if item_id and is_archived(archive_set, item_id, plat or "media", output_dir=item_output_dir, mode=mode, dir_index=_get_dir_index(item_output_dir)):
                         if not sys.stdout.isatty():

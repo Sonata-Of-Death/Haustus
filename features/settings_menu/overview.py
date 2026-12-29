@@ -17,6 +17,7 @@ from features.settings_menu.cookies import manage_cookies_menu
 from features.settings_menu.quality import manage_quality_menu
 from features.settings_menu.storage import manage_folders_menu, manage_links_files_menu
 from ui.components import interactive_confirm, pause_prompt, select_platform_grid
+from ui.quality import format_audio_quality_label
 from ui.theme import (
     BOX_STYLES,
     PLATFORMS_REGISTRY,
@@ -53,12 +54,19 @@ def render_current_settings_panel(cfg: ConfigManager, print_to_console: bool = T
         "by_platform_and_creator": "By platform & creator",
     }
     t_stor.add_row("Organize", org_labels.get(cfg.get_organize_mode(), "Flat"))
+    t_stor.add_row("Template", cfg.get_filename_template())
     t_stor.add_row("Links files", f"{len(cfg.get_links_files())} registered")
     t_stor.add_row("Default mode", cfg.get_default_mode() or "Prompt each time")
     t_stor.add_row("Video quality", cfg.get_default_video_quality() or "Prompt each time")
-    af = (cfg.get_default_audio_format() or "Prompt").upper()
-    aq = cfg.get_default_audio_quality()
-    t_stor.add_row("Audio preset", f"{af} ({aq}k)" if aq else af)
+    af_raw = cfg.get_default_audio_format()
+    aq_raw = cfg.get_default_audio_quality()
+    if af_raw:
+        audio_preset_lbl = format_audio_quality_label(af_raw, aq_raw)
+    elif aq_raw:
+        audio_preset_lbl = f"Prompt ({aq_raw}k)" if aq_raw.isdigit() else f"Prompt ({aq_raw})"
+    else:
+        audio_preset_lbl = "Prompt"
+    t_stor.add_row("Audio preset", audio_preset_lbl)
     p_stor = Panel(t_stor, title="STORAGE", title_align="left", box=BOX_STYLES["normal"], border_style=A7_SIGNAL)
 
     t_beh = Table.grid(expand=True, padding=(0, 1))
@@ -74,6 +82,8 @@ def render_current_settings_panel(cfg: ConfigManager, print_to_console: bool = T
         "all_non_music": "All non-music",
     }
     t_beh.add_row("SponsorBlock", sb_labels.get(cfg.get_sponsorblock_mode(), "Disabled"))
+    t_beh.add_row("Audio lang", cfg.get_preferred_audio_lang() or "Auto")
+    t_beh.add_row("Sub langs", ", ".join(cfg.get_preferred_sub_langs()))
     t_beh.add_row("History bulk", cfg.get_archive_bulk_mode().capitalize())
     t_beh.add_row("History single", cfg.get_archive_single_mode().capitalize())
     t_beh.add_row("Missing file", cfg.get_archive_missing_policy().capitalize())

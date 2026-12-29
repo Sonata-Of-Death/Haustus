@@ -264,8 +264,8 @@ def main():
     parser.add_argument("-p", "--playlist", help="YouTube playlist URL to download in bulk")
     parser.add_argument("-q", "--quality", help="Target video quality (e.g. 'best', '2160', '1440', '1080', '720', '480', '360')")
     parser.add_argument("-a", "--audio", action="store_true", help="Download in Audio-Only mode")
-    parser.add_argument("-aq", "--audio-quality", default="192", help="Audio bitrate ('320', '256', '192', '128', '64', 'best') (default: 192)")
-    parser.add_argument("-af", "--audio-format", default="mp3", help="Audio container format ('mp3', 'm4a', 'flac', 'wav', 'opus') (default: mp3)")
+    parser.add_argument("-aq", "--audio-quality", default=None, help="Audio bitrate ('320', '256', '192', '128', '64', 'best')")
+    parser.add_argument("-af", "--audio-format", default=None, help="Audio container format ('mp3', 'm4a', 'flac', 'wav', 'opus')")
     parser.add_argument("-o", "--output", default=default_out_dir, help="Destination directory for downloads")
     parser.add_argument("-c", "--cookies", help="Path to cookies.txt or raw cookie string / sessionid")
     parser.add_argument("--clip", help="Download a specific time range only (e.g. '01:20-03:45' or '00:01:20-00:03:45')")
@@ -395,8 +395,8 @@ def main():
             args.workers = active_preset.workers
         if args.embed_metadata is None and not args.no_embed_metadata:
             args.embed_metadata = active_preset.embed_metadata
-    if args.speed_limit:
-        config_mgr.set_default_speed_limit(args.speed_limit)
+    cli_speed_limit = args.speed_limit
+    cli_organize_mode = active_preset.organize_mode if active_preset else None
 
     filters_dict: dict[str, object] = {}
     if args.items:
@@ -428,15 +428,33 @@ def main():
 
         prepare_spotify_cookies(args.spotify_cookies)
 
+    cfg_mode = config_mgr.get_default_mode()
+    cfg_v_qual = config_mgr.get_default_video_quality()
+    cfg_a_fmt = config_mgr.get_default_audio_format()
+    cfg_a_qual = config_mgr.get_default_audio_quality()
+
     if args.audio or str(args.quality).lower() == "audio":
         mode = "audio"
     elif active_preset is not None and not args.quality:
         mode = active_preset.mode
+    elif cfg_mode and not args.quality:
+        mode = cfg_mode
     else:
         mode = "video"
-    video_quality = args.quality or (active_preset.video_quality if active_preset else "best")
-    audio_format = (active_preset.audio_format if (active_preset and args.audio_format == "mp3") else args.audio_format).lower()
-    audio_quality = active_preset.audio_quality if (active_preset and args.audio_quality == "192") else args.audio_quality
+    video_quality = args.quality or (active_preset.video_quality if active_preset else (cfg_v_qual or "best"))
+    audio_format = (
+        args.audio_format
+        or (active_preset.audio_format if active_preset else None)
+        or cfg_a_fmt
+        or "mp3"
+    ).lower()
+    audio_quality = (
+        args.audio_quality
+        or (active_preset.audio_quality if active_preset else None)
+        or cfg_a_qual
+        or "192"
+    )
+    should_prompt_quality = not args.quality and not args.audio and active_preset is None and not cfg_mode and not cfg_v_qual
 
     if args.watch:
         from features.clipboard_watcher import run_clipboard_watcher
@@ -593,6 +611,8 @@ def main():
                 dry_run=args.dry_run,
                 workers=cli_workers,
                 filename_template=args.template,
+                organize_mode=cli_organize_mode,
+                speed_limit=cli_speed_limit,
             )
             return
 
@@ -600,8 +620,10 @@ def main():
         from platforms.instagram import download_instagram_saved_posts
         from ui.quality import choose_bulk_quality
 
-        if not args.quality and not args.audio and sys.stdin.isatty():
-            mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
+        if should_prompt_quality and sys.stdin.isatty():
+            q_res = choose_bulk_quality()
+            if q_res is not None:
+                mode, video_quality, audio_format, audio_quality = q_res
         download_instagram_saved_posts(
             cookie_file=cookie_file, output_dir=args.output,
             mode=mode, video_quality=video_quality,
@@ -615,8 +637,10 @@ def main():
         from platforms.instagram import download_instagram_reposted_posts, parse_instagram_reposts_json
         from ui.quality import choose_bulk_quality
 
-        if not args.quality and not args.audio and sys.stdin.isatty():
-            mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
+        if should_prompt_quality and sys.stdin.isatty():
+            q_res = choose_bulk_quality()
+            if q_res is not None:
+                mode, video_quality, audio_format, audio_quality = q_res
         ig_c = cookie_file or get_effective_instagram_cookie_file()
         custom_urls = None
         if args.instagram_json:
@@ -635,8 +659,10 @@ def main():
         from platforms.tiktok import download_tiktok_reposted_videos
         from ui.quality import choose_bulk_quality
 
-        if not args.quality and not args.audio and sys.stdin.isatty():
-            mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
+        if should_prompt_quality and sys.stdin.isatty():
+            q_res = choose_bulk_quality()
+            if q_res is not None:
+                mode, video_quality, audio_format, audio_quality = q_res
         tt_c = prepare_tiktok_cookies(args.tiktok_cookies) if args.tiktok_cookies else (cookie_file or get_effective_tiktok_cookie_file())
         download_tiktok_reposted_videos(
             cookie_file=tt_c, output_dir=args.output,
@@ -651,8 +677,10 @@ def main():
         from platforms.tiktok import download_tiktok_saved_posts, parse_tiktok_user_data_json
         from ui.quality import choose_bulk_quality
 
-        if not args.quality and not args.audio and sys.stdin.isatty():
-            mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
+        if should_prompt_quality and sys.stdin.isatty():
+            q_res = choose_bulk_quality()
+            if q_res is not None:
+                mode, video_quality, audio_format, audio_quality = q_res
         tt_c = prepare_tiktok_cookies(args.tiktok_cookies) if args.tiktok_cookies else (cookie_file or get_effective_tiktok_cookie_file())
         custom_urls = None
         if args.tiktok_json:
@@ -670,8 +698,10 @@ def main():
         from features.downloader import download_urls
         from ui.quality import choose_bulk_quality
 
-        if not args.dry_run and not args.quality and not args.audio and sys.stdin.isatty():
-            mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
+        if not args.dry_run and should_prompt_quality and sys.stdin.isatty():
+            q_res = choose_bulk_quality()
+            if q_res is not None:
+                mode, video_quality, audio_format, audio_quality = q_res
         download_urls(
             [args.tiktok_collection], output_dir=os.path.join(args.output, "tiktok_collections"),
             cookie_file=args.tiktok_cookies or cookie_file,
@@ -688,8 +718,10 @@ def main():
         from platforms.x_twitter import download_x_reposts, parse_x_data_archive
         from ui.quality import choose_bulk_quality
 
-        if not args.quality and not args.audio and sys.stdin.isatty():
-            mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
+        if should_prompt_quality and sys.stdin.isatty():
+            q_res = choose_bulk_quality()
+            if q_res is not None:
+                mode, video_quality, audio_format, audio_quality = q_res
         x_c = prepare_x_cookies(args.x_cookies) if args.x_cookies else (cookie_file or get_effective_x_cookie_file())
         custom_urls = None
         if args.x_json:
@@ -708,8 +740,10 @@ def main():
         from platforms.x_twitter import download_x_bookmarks, parse_x_data_archive
         from ui.quality import choose_bulk_quality
 
-        if not args.quality and not args.audio and sys.stdin.isatty():
-            mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
+        if should_prompt_quality and sys.stdin.isatty():
+            q_res = choose_bulk_quality()
+            if q_res is not None:
+                mode, video_quality, audio_format, audio_quality = q_res
         x_c = prepare_x_cookies(args.x_cookies) if args.x_cookies else (cookie_file or get_effective_x_cookie_file())
         custom_urls = None
         if args.x_json:
@@ -737,15 +771,17 @@ def main():
             audio_format=audio_format,
             audio_quality=audio_quality,
             smart_filters=cli_smart_filters,
-            embed_metadata=True if cli_embed_metadata is None else cli_embed_metadata
+            embed_metadata=cli_embed_metadata
         )
     elif args.reddit_saved or args.reddit_upvoted or args.reddit_subreddit:
         from core.cookies import get_effective_reddit_cookie_file, prepare_reddit_cookies
         from platforms.reddit import download_reddit_feed
         from ui.quality import choose_bulk_quality
 
-        if not args.quality and not args.audio and sys.stdin.isatty():
-            mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
+        if should_prompt_quality and sys.stdin.isatty():
+            q_res = choose_bulk_quality()
+            if q_res is not None:
+                mode, video_quality, audio_format, audio_quality = q_res
         rd_c = prepare_reddit_cookies(args.reddit_cookies) if args.reddit_cookies else (cookie_file or get_effective_reddit_cookie_file())
         feed_target = "saved" if args.reddit_saved else ("upvoted" if args.reddit_upvoted else args.reddit_subreddit)
         download_reddit_feed(
@@ -760,15 +796,17 @@ def main():
             audio_quality=audio_quality,
             delay=args.delay,
             smart_filters=cli_smart_filters,
-            embed_metadata=True if cli_embed_metadata is None else cli_embed_metadata
+            embed_metadata=cli_embed_metadata
         )
     elif args.facebook_saved:
         from core.cookies import get_effective_facebook_cookie_file, prepare_facebook_cookies
         from platforms.facebook import download_facebook_saved_videos
         from ui.quality import choose_bulk_quality
 
-        if not args.quality and not args.audio and sys.stdin.isatty():
-            mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
+        if should_prompt_quality and sys.stdin.isatty():
+            q_res = choose_bulk_quality()
+            if q_res is not None:
+                mode, video_quality, audio_format, audio_quality = q_res
         fb_c = prepare_facebook_cookies(args.facebook_cookies) if args.facebook_cookies else (cookie_file or get_effective_facebook_cookie_file())
         download_facebook_saved_videos(
             cookie_file=fb_c,
@@ -786,8 +824,10 @@ def main():
         from platforms.pinterest import download_pinterest_board
         from ui.quality import choose_bulk_quality
 
-        if not args.quality and not args.audio and sys.stdin.isatty():
-            mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
+        if should_prompt_quality and sys.stdin.isatty():
+            q_res = choose_bulk_quality()
+            if q_res is not None:
+                mode, video_quality, audio_format, audio_quality = q_res
         pin_c = prepare_pinterest_cookies(args.pinterest_cookies) if args.pinterest_cookies else (cookie_file or get_effective_pinterest_cookie_file())
         if args.pinterest_board:
             download_pinterest_board(
@@ -819,8 +859,10 @@ def main():
         from platforms.twitch import download_twitch_channel
         from ui.quality import choose_bulk_quality
 
-        if not args.quality and not args.audio and sys.stdin.isatty():
-            mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
+        if should_prompt_quality and sys.stdin.isatty():
+            q_res = choose_bulk_quality()
+            if q_res is not None:
+                mode, video_quality, audio_format, audio_quality = q_res
         tw_c = prepare_twitch_cookies(args.twitch_cookies) if args.twitch_cookies else (cookie_file or get_effective_twitch_cookie_file())
         download_twitch_channel(
             channel_url=args.twitch_channel,
@@ -838,8 +880,10 @@ def main():
         from platforms.threads import download_threads_profile
         from ui.quality import choose_bulk_quality
 
-        if not args.quality and not args.audio and sys.stdin.isatty():
-            mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
+        if should_prompt_quality and sys.stdin.isatty():
+            q_res = choose_bulk_quality()
+            if q_res is not None:
+                mode, video_quality, audio_format, audio_quality = q_res
         th_c = prepare_threads_cookies(args.threads_cookies) if args.threads_cookies else (cookie_file or get_effective_threads_cookie_file())
         download_threads_profile(
             profile_url_or_user=args.threads_profile,
@@ -865,14 +909,16 @@ def main():
             audio_quality=audio_quality,
             delay=args.delay,
             smart_filters=cli_smart_filters,
-            embed_metadata=True if cli_embed_metadata is None else cli_embed_metadata
+            embed_metadata=cli_embed_metadata
         )
     elif args.playlist:
         from features.downloader import download_urls
         from ui.quality import choose_bulk_quality
 
-        if not args.dry_run and not args.quality and not args.audio and sys.stdin.isatty():
-            mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
+        if not args.dry_run and should_prompt_quality and sys.stdin.isatty():
+            q_res = choose_bulk_quality()
+            if q_res is not None:
+                mode, video_quality, audio_format, audio_quality = q_res
         download_urls(
             [args.playlist], output_dir=args.output, cookie_file=cookie_file,
             mode=mode, video_quality=video_quality,
@@ -884,14 +930,17 @@ def main():
             is_bulk=True, clip_range=args.clip, subtitles=args.subtitles,
             split_chapters=args.split_chapters,
             use_archive=cli_use_archive, sponsorblock=args.sponsorblock,
-            dry_run=args.dry_run, workers=cli_workers, filename_template=args.template
+            dry_run=args.dry_run, workers=cli_workers, filename_template=args.template,
+            organize_mode=cli_organize_mode, speed_limit=cli_speed_limit
         )
     elif args.file:
         from features.bulk_file import download_from_file
         from ui.quality import choose_bulk_quality
 
-        if not args.dry_run and not args.quality and not args.audio and sys.stdin.isatty():
-            mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
+        if not args.dry_run and should_prompt_quality and sys.stdin.isatty():
+            q_res = choose_bulk_quality()
+            if q_res is not None:
+                mode, video_quality, audio_format, audio_quality = q_res
         download_from_file(
             args.file, output_dir=args.output, cookie_file=cookie_file,
             mode=mode, video_quality=video_quality,
@@ -902,14 +951,17 @@ def main():
             smart_filters=cli_smart_filters, embed_metadata=cli_embed_metadata,
             use_archive=cli_use_archive, sponsorblock=args.sponsorblock,
             dry_run=args.dry_run, split_chapters=args.split_chapters,
-            workers=cli_workers, filename_template=args.template
+            workers=cli_workers, filename_template=args.template,
+            organize_mode=cli_organize_mode, speed_limit=cli_speed_limit
         )
     elif args.user:
         from features.profile import download_profile
         from ui.quality import choose_bulk_quality
 
-        if not args.quality and not args.audio and sys.stdin.isatty():
-            mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
+        if should_prompt_quality and sys.stdin.isatty():
+            q_res = choose_bulk_quality()
+            if q_res is not None:
+                mode, video_quality, audio_format, audio_quality = q_res
         download_profile(
             args.user, output_dir=args.output, cookie_file=cookie_file,
             mode=mode, video_quality=video_quality,
@@ -919,17 +971,22 @@ def main():
             transcode=args.transcode, proxy=args.proxy,
             smart_filters=cli_smart_filters, embed_metadata=cli_embed_metadata,
             clip_range=args.clip, subtitles=args.subtitles,
-            use_archive=cli_use_archive
+            split_chapters=args.split_chapters,
+            use_archive=cli_use_archive, sponsorblock=args.sponsorblock,
+            workers=cli_workers, filename_template=args.template,
+            organize_mode=cli_organize_mode, speed_limit=cli_speed_limit
         )
     elif args.urls:
         from features.downloader import download_urls
         from ui.quality import choose_bulk_quality, choose_single_video_quality
 
-        if not args.dry_run and not args.quality and not args.audio and sys.stdin.isatty():
+        if not args.dry_run and should_prompt_quality and sys.stdin.isatty():
             if len(args.urls) == 1:
-                mode, video_quality, audio_format, audio_quality = choose_single_video_quality(args.urls[0], cookie_file=cookie_file)
+                q_res = choose_single_video_quality(args.urls[0], cookie_file=cookie_file)
             else:
-                mode, video_quality, audio_format, audio_quality = choose_bulk_quality()
+                q_res = choose_bulk_quality()
+            if q_res is not None:
+                mode, video_quality, audio_format, audio_quality = q_res
         download_urls(
             args.urls, output_dir=args.output, cookie_file=cookie_file,
             mode=mode, video_quality=video_quality,
@@ -941,7 +998,8 @@ def main():
             clip_range=args.clip, subtitles=args.subtitles,
             split_chapters=args.split_chapters,
             use_archive=cli_use_archive, sponsorblock=args.sponsorblock,
-            dry_run=args.dry_run, workers=cli_workers, filename_template=args.template
+            dry_run=args.dry_run, workers=cli_workers, filename_template=args.template,
+            organize_mode=cli_organize_mode, speed_limit=cli_speed_limit
         )
     else:
         interactive_menu()

@@ -17,10 +17,11 @@ def _select_organize_mode(cfg: ConfigManager) -> None:
         {"key": "3", "title": "By Platform & Creator", "desc": "Group downloads into <output>/<Platform>/<Creator>/ subfolders", "value": "by_platform_and_creator"},
         {"key": "0", "title": "[BACK] Cancel", "desc": "Keep current setting", "value": "cancel"},
     ]
+    def_idx = {"flat": 0, "by_platform": 1, "by_platform_and_creator": 2}.get(cfg.get_organize_mode(), 0)
     pick = interactive_select(
         "FOLDER ORGANIZATION MODE",
         opts,
-        default_index=0,
+        default_index=def_idx,
         border_style=A7_SIGNAL,
         breadcrumb="Settings  >  Folders  >  Organize Mode",
     )
@@ -169,6 +170,7 @@ def manage_clipboard_watcher_menu(cfg: ConfigManager) -> None:
         if pick == "toggle_enabled":
             cfg.set_clipboard_watcher_enabled(not enabled)
         elif pick == "mode":
+            m_idx = {"queue": 0, "auto": 1}.get(mode, 0)
             m_pick = interactive_select(
                 "CLIPBOARD INTAKE MODE",
                 [
@@ -176,12 +178,13 @@ def manage_clipboard_watcher_menu(cfg: ConfigManager) -> None:
                     {"key": "2", "title": "Auto", "desc": "Automatically trigger download on detected URL", "value": "auto"},
                     {"key": "0", "title": "[BACK] Cancel", "desc": "Keep current setting", "value": "cancel"},
                 ],
-                default_index=0,
+                default_index=m_idx,
                 border_style=A7_SIGNAL,
             )
             if m_pick in ("queue", "auto"):
                 cfg.set_clipboard_watcher_mode(m_pick)
         elif pick == "scope":
+            s_idx = {"platforms_11": 0, "all_urls": 1}.get(scope, 0)
             s_pick = interactive_select(
                 "CLIPBOARD URL SCOPE",
                 [
@@ -189,7 +192,7 @@ def manage_clipboard_watcher_menu(cfg: ConfigManager) -> None:
                     {"key": "2", "title": "All URLs", "desc": "Capture any HTTP/HTTPS URL copied to clipboard", "value": "all_urls"},
                     {"key": "0", "title": "[BACK] Cancel", "desc": "Keep current setting", "value": "cancel"},
                 ],
-                default_index=0,
+                default_index=s_idx,
                 border_style=A7_SIGNAL,
             )
             if s_pick in ("platforms_11", "all_urls"):

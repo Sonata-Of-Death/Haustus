@@ -74,9 +74,25 @@ def download_profile(
     clip_range: str = None,
     subtitles: bool = False,
     split_chapters: bool = False,
-    use_archive: bool = None,
+    use_archive: bool | None = None,
+    sponsorblock: str | None = None,
+    filename_template: str | None = None,
+    workers: int | None = None,
+    cookie_policy: str | None = None,
+    organize_mode: str | None = None,
+    speed_limit: str | None = None,
 ):
     """Download all media from an Instagram, TikTok, YouTube, or X profile/channel."""
+    extra_dl_kwargs: dict = {
+        "split_chapters": split_chapters,
+        "use_archive": use_archive,
+        "sponsorblock": sponsorblock,
+        "filename_template": filename_template,
+        "workers": workers,
+        "cookie_policy": cookie_policy,
+        "organize_mode": organize_mode,
+        "speed_limit": speed_limit,
+    }
     target = user_or_url.strip()
     if is_youtube_url(target) or platform == "youtube":
         if not target.startswith("http"):
@@ -96,8 +112,7 @@ def download_profile(
             transcode=transcode, proxy=proxy,
             smart_filters=smart_filters, embed_metadata=embed_metadata,
             is_bulk=True, clip_range=clip_range, subtitles=subtitles,
-            split_chapters=split_chapters,
-            use_archive=use_archive
+            **extra_dl_kwargs
         )
 
     elif is_tiktok_url(target) or platform == "tiktok":
@@ -118,8 +133,7 @@ def download_profile(
             transcode=transcode, proxy=proxy,
             smart_filters=smart_filters, embed_metadata=embed_metadata,
             is_bulk=True, clip_range=clip_range, subtitles=subtitles,
-            split_chapters=split_chapters,
-            use_archive=use_archive
+            **extra_dl_kwargs
         )
 
     elif is_x_url(target) or platform in ("x", "twitter"):
@@ -201,8 +215,7 @@ def download_profile(
             transcode=transcode, proxy=proxy,
             smart_filters=smart_filters, embed_metadata=embed_metadata,
             is_bulk=True, clip_range=clip_range, subtitles=subtitles,
-            split_chapters=split_chapters,
-            use_archive=use_archive
+            **extra_dl_kwargs
         )
 
     elif is_pinterest_url(target) or platform in ("pin", "pinterest"):
@@ -247,8 +260,7 @@ def download_profile(
             transcode=transcode, proxy=proxy,
             smart_filters=smart_filters, embed_metadata=embed_metadata,
             is_bulk=True, clip_range=clip_range, subtitles=subtitles,
-            split_chapters=split_chapters,
-            use_archive=use_archive
+            **extra_dl_kwargs
         )
 
     elif is_threads_url(target) or platform in ("th", "thread", "threads"):
@@ -271,8 +283,7 @@ def download_profile(
             transcode=transcode, proxy=proxy,
             smart_filters=smart_filters, embed_metadata=embed_metadata,
             is_bulk=True, clip_range=clip_range, subtitles=subtitles,
-            split_chapters=split_chapters,
-            use_archive=use_archive
+            **extra_dl_kwargs
         )
 
     elif is_spotify_url(target) or platform in ("sp", "spotify"):
@@ -333,8 +344,7 @@ def download_profile(
             transcode=transcode, proxy=proxy,
             smart_filters=smart_filters, embed_metadata=embed_metadata,
             is_bulk=True, clip_range=clip_range, subtitles=subtitles,
-            split_chapters=split_chapters,
-            use_archive=use_archive
+            **extra_dl_kwargs
         )
 
 def run_profile_menu():
@@ -415,5 +425,10 @@ def run_profile_menu():
             clip_range=pf["clip_range"],
             subtitles=pf["subtitles"],
             split_chapters=pf.get("split_chapters", False),
+            sponsorblock=pf.get("sponsorblock"),
+            filename_template=pf.get("filename_template"),
+            workers=pf.get("workers"),
+            cookie_policy=policy,
+            organize_mode=pf.get("organize_mode"),
         )
     pause_prompt("Press [Enter] or [Esc] to return to main menu...")

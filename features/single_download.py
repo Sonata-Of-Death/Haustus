@@ -70,7 +70,11 @@ def run_single_video_menu():
     if mode:
         mode, quality, af, aq = resolve_quality_settings(mode_override=mode)
     else:
-        mode, quality, af, aq = choose_single_video_quality(video_url, cookie_file=c_file)
+        q_res = choose_single_video_quality(video_url, cookie_file=c_file, allow_cancel=True)
+        if q_res is None:
+            pop_prefetched_info(video_url)
+            return
+        mode, quality, af, aq = q_res
 
     pf = run_preflight_screen(
         target_label=video_url,
@@ -79,24 +83,24 @@ def run_single_video_menu():
         single_url=video_url,
         cookie_file=c_file,
         default_mode=mode,
+        initial_video_quality=quality,
+        initial_audio_format=af,
+        initial_audio_quality=aq,
     )
     if not pf:
         pop_prefetched_info(video_url)
         return
 
-    # Preserve explicit quality choice.
-    final_mode = pf["mode"] or mode
-    final_q = pf["video_quality"] if pf["video_quality"] != (config_mgr.get_default_video_quality() or "best") else quality
     prefetched = pop_prefetched_info(video_url)
 
     download_urls(
         [video_url],
         output_dir=pf["output_dir"],
         cookie_file=c_file,
-        mode=final_mode,
-        video_quality=final_q,
-        audio_format=pf["audio_format"] or af,
-        audio_quality=pf["audio_quality"] or aq,
+        mode=pf["mode"],
+        video_quality=pf["video_quality"],
+        audio_format=pf["audio_format"],
+        audio_quality=pf["audio_quality"],
         embed_metadata=pf["embed_metadata"],
         is_bulk=False,
         clip_range=pf["clip_range"],
@@ -105,6 +109,7 @@ def run_single_video_menu():
         normalize=pf.get("normalize", False),
         sponsorblock=pf.get("sponsorblock"),
         filename_template=pf.get("filename_template"),
+        organize_mode=pf.get("organize_mode"),
         cookie_policy=policy,
         prefetched_info={video_url: prefetched} if prefetched else None,
     )
