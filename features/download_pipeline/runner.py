@@ -30,6 +30,7 @@ from core.archive import (
 from core.cookies import load_cookie_jar
 from core.engine import TokenBucketLimiter
 from core.instances import config_mgr
+from core.logging_utils import get_logger
 from core.resilience import SessionCheckpointLedger, classify_error
 from features.download_pipeline.cookie_policy import (
     detect_url_platform,
@@ -49,6 +50,8 @@ from ui.dashboard import (
 )
 from ui.quality import format_audio_quality_label, resolve_embed_metadata
 from ui.theme import console, print_summary_table
+
+logger = get_logger("downloader")
 
 
 def _facade_attr(name: str, fallback: Any) -> Any:
@@ -326,6 +329,14 @@ def _run_parallel_batch(
                         failed_urls_list.append(url)
                     code, detail, _ = classify_error(last_err or w_logger.get_last_error())
                     failed_reasons[url] = {"code": code, "detail": detail}
+                    logger.warning(
+                        "Download failed [%s] %s | platform=%s mode=%s quality=%s",
+                        code,
+                        detail,
+                        detected_plat,
+                        mode,
+                        video_quality,
+                    )
                     if ledger:
                         ledger.mark_failed(url, f"[{code}] {detail}")
                     status_lbl = "FAIL"
@@ -742,6 +753,14 @@ def download_urls(
                             code, detail, _ = classify_error(last_item_error or ydl_logger.get_last_error())
                             failed_reasons[url] = {"code": code, "detail": detail}
                         rsn = failed_reasons[url]
+                        logger.warning(
+                            "Download failed [%s] %s | platform=%s mode=%s quality=%s",
+                            rsn["code"],
+                            rsn["detail"],
+                            detected_plat,
+                            mode,
+                            video_quality,
+                        )
                         if ledger:
                             ledger.mark_failed(url, f"[{rsn['code']}] {rsn['detail']}")
                         dashboard.finish_item(index, status="FAIL", log_msg=f"[{rsn['code']}] {rsn['detail']} ({display_name})", done=successful, skip=skipped, fail=failed)

@@ -2,7 +2,13 @@
 import logging
 import os
 import re
+import sys
+import threading
 from logging.handlers import RotatingFileHandler
+
+_CRASH_HOOK_LOCK = threading.Lock()
+_CRASH_HOOK_INSTALLED = False
+_ORIG_EXCEPTHOOK = sys.excepthook
 
 _REDACTION_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"sessionid=[^;\s]+", re.IGNORECASE), "sessionid=[REDACTED]"),
@@ -41,7 +47,7 @@ def configure_logging(debug: bool = False) -> logging.Logger:
     log_dir = _get_private_state_dir("logs")
     log_path = os.path.abspath(os.path.join(log_dir, "haustus.log"))
     is_debug = bool(debug or os.environ.get("HAUSTUS_DEBUG") == "1")
-    level = logging.DEBUG if is_debug else logging.WARNING
+    level = logging.DEBUG if is_debug else logging.INFO
 
     logger = logging.getLogger("haustus")
     logger.propagate = False
@@ -62,7 +68,7 @@ def configure_logging(debug: bool = False) -> logging.Logger:
         target_handler = RotatingFileHandler(
             log_path,
             maxBytes=2 * 1024 * 1024,
-            backupCount=1,
+            backupCount=2,
             encoding="utf-8",
         )
         formatter = logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -87,3 +93,52 @@ def configure_logging(debug: bool = False) -> logging.Logger:
 def get_logger(name: str) -> logging.Logger:
     """Return a child logger under the haustus namespace."""
     return logging.getLogger(f"haustus.{name}")
+
+
+def get_log_files() -> list[str]:
+    """Return existing rotating haustus.log file paths newest-first."""
+    from .config import _get_private_state_dir
+
+    log_dir = _get_private_state_dir("logs")
+    candidates = ("haustus.log", "haustus.log.1", "haustus.log.2")
+    return [
+        os.path.abspath(os.path.join(log_dir, name))
+        for name in candidates
+        if os.path.isfile(os.path.join(log_dir, name))
+    ]
+
+
+def flush_logging() -> None:
+    """Flush all handlers attached to the haustus logger."""
+    root = logging.getLogger("haustus")
+    for handler in list(root.handlers):
+        try:
+            handler.flush()
+        except OSError:
+            pass
+
+
+def install_crash_hook() -> None:
+    """Install idempotent sys.excepthook capturing unhandled exceptions to haustus.log."""
+    global _CRASH_HOOK_INSTALLED, _ORIG_EXCEPTHOOK
+    with _CRASH_HOOK_LOCK:
+        if _CRASH_HOOK_INSTALLED:
+            return
+        _ORIG_EXCEPTHOOK = sys.excepthook
+
+        def _crash_excepthook(exc_type, exc_value, exc_tb) -> None:
+            if issubclass(exc_type, KeyboardInterrupt):
+                _ORIG_EXCEPTHOOK(exc_type, exc_value, exc_tb)
+                return
+            try:
+                get_logger("crash").error(
+                    "Unhandled exception",
+                    exc_info=(exc_type, exc_value, exc_tb),
+                )
+                flush_logging()
+            except Exception:
+                pass
+            _ORIG_EXCEPTHOOK(exc_type, exc_value, exc_tb)
+
+        sys.excepthook = _crash_excepthook
+        _CRASH_HOOK_INSTALLED = True
