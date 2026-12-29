@@ -1,0 +1,356 @@
+# -*- coding: utf-8 -*-
+"""Unit tests for v1.4.0 Pre-Flight, persistent settings, and platform bug fixes."""
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+import core.archive_store.media_io as media_io
+import core.config as core_config
+import core.ytdl_format as ytdl_format
+import features.download_pipeline.worker as dl_worker
+import features.single_download as single_download
+import haustus
+import platforms.base as platforms_base
+import platforms.instagram as platforms_instagram
+import platforms.youtube as platforms_youtube
+import ui.quality as ui_quality
+import ui.theme as ui_theme
+
+
+class TestPreflightAndSizeEstimation(unittest.TestCase):
+    def _sample_info(self) -> dict:
+        return {
+            "id": "b_dcbA51xis",
+            "title": "Sample Track",
+            "duration": 100.0,
+            "formats": [
+                {"format_id": "251", "vcodec": "none", "acodec": "opus", "asr": 48000, "filesize": 1_600_000},
+                {"format_id": "136", "vcodec": "avc1", "acodec": "none", "height": 720, "filesize": 10_000_000},
+                {"format_id": "137", "vcodec": "avc1", "acodec": "none", "height": 1080, "filesize": 25_000_000},
+                {"format_id": "313", "vcodec": "vp9", "acodec": "none", "height": 2160, "filesize": 80_000_000},
+            ],
+        }
+
+    def test_format_audio_quality_label(self):
+        self.assertEqual(ui_quality.format_audio_quality_label("wav", "320"), "WAV (Lossless)")
+        self.assertEqual(ui_quality.format_audio_quality_label("flac", "192"), "FLAC (Lossless)")
+        self.assertEqual(ui_quality.format_audio_quality_label("mp3", "320"), "MP3 @ 320k")
+        self.assertEqual(ui_quality.format_audio_quality_label("opus", "best"), "OPUS @ Best")
+
+    def test_estimate_download_size_video_audio_and_clip(self):
+        info = self._sample_info()
+        # Video best = 80MB + 1.6MB
+        self.assertEqual(ui_quality.estimate_download_size(info, "video", "best", "mp3", "192"), "~77.8 MB")
+        # Video 1080p = 25MB + 1.6MB
+        self.assertEqual(ui_quality.estimate_download_size(info, "video", "1080", "mp3", "192"), "~25.4 MB")
+        # Video 720p clipped to half (00:00-00:50)
+        self.assertEqual(
+            ui_quality.estimate_download_size(info, "video", "720", "mp3", "192", clip_range="00:00-00:50"),
+            "~5.5 MB",
+        )
+        # Audio WAV PCM = 48000 * 2 * 2 * 100 = 19,200,000 bytes (~18.3 MB)
+        self.assertEqual(ui_quality.estimate_download_size(info, "audio", "best", "wav", "320"), "~18.3 MB")
+        # Audio FLAC = ~58% of PCM
+        self.assertEqual(ui_quality.estimate_download_size(info, "audio", "best", "flac", "320"), "~10.6 MB")
+        # Audio MP3 320k = 320*1000/8*100 = 4,000,000 bytes (~3.8 MB)
+        self.assertEqual(ui_quality.estimate_download_size(info, "audio", "best", "mp3", "320"), "~3.8 MB")
+        # Audio Opus best native = 1,600,000 bytes (~1.5 MB)
+        self.assertEqual(ui_quality.estimate_download_size(info, "audio", "best", "opus", "best"), "~1.5 MB")
+        # Live stream or missing info
+        self.assertEqual(ui_quality.estimate_download_size({"is_live": True}, "video", "best", "mp3", "192"), "Unknown")
+        self.assertEqual(ui_quality.estimate_download_size(None, "video", "best", "mp3", "192"), "Unknown")
+
+    def test_prompt_time_range_esc_preserves_existing_clip(self):
+        with mock.patch("ui.quality.ask_input", return_value=None):
+            self.assertEqual(ui_quality.prompt_time_range("00:10-00:30"), "00:10-00:30")
+        with mock.patch("ui.quality.ask_input", return_value="clear"):
+            self.assertIsNone(ui_quality.prompt_time_range("00:10-00:30"))
+
+    def test_preflight_per_download_overrides_do_not_mutate_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            alt_dir = os.path.join(tmp, "one_off")
+            os.makedirs(alt_dir, exist_ok=True)
+            cfg = core_config.ConfigManager(os.path.join(tmp, "cfg.json"))
+            cfg.set_default_video_quality("720")
+            orig_dir = cfg.get_default_output_dir()
+            info = self._sample_info()
+            url = "https://youtu.be/b_dcbA51xis"
+            ui_quality._PREFETCHED_INFO_CACHE[url] = info
+            try:
+                fake_stdin = io.StringIO()
+                fake_stdin.isatty = lambda: True  # type: ignore[method-assign]
+                # Sequence: toggle metadata, toggle subs, toggle chapters, cancel quality, change folder, start
+                menu_choices = iter(["metadata", "subtitles", "chapters", "quality", "folder", "start"])
+                captured_sizes: list[str] = []
+
+                def fake_select_menu(**kwargs):
+                    det_gen = kwargs.get("details_generator")
+                    if det_gen and kwargs.get("items"):
+                        panel = det_gen(kwargs["items"][0])
+                        c = ui_theme.console
+                        with c.capture() as cap:
+                            c.print(panel)
+                        captured_sizes.append(cap.get())
+                    return next(menu_choices)
+
+                with mock.patch.object(ui_quality, "config_mgr", cfg), \
+                     mock.patch("sys.stdin", fake_stdin), \
+                     mock.patch("ui.quality.clear_terminal"), \
+                     mock.patch("ui.quality.select_menu", side_effect=fake_select_menu), \
+                     mock.patch("ui.quality.choose_single_video_quality", return_value=None), \
+                     mock.patch("ui.quality.resolve_output_dir", return_value=alt_dir) as mock_res_dir:
+                    pf = ui_quality.run_preflight_screen(
+                        target_label=url,
+                        platform="youtube",
+                        is_single=True,
+                        single_url=url,
+                        default_mode="audio",
+                        initial_video_quality="720",
+                        initial_audio_format="wav",
+                        initial_audio_quality="320",
+                    )
+
+                self.assertIsNotNone(pf)
+                assert pf is not None
+                self.assertEqual(pf["output_dir"], alt_dir)
+                self.assertEqual(pf["mode"], "audio")
+                self.assertEqual(pf["audio_format"], "wav")
+                self.assertEqual(pf["video_quality"], "720")
+                self.assertFalse(pf["embed_metadata"])
+                self.assertTrue(pf["subtitles"])
+                self.assertTrue(pf["split_chapters"])
+                mock_res_dir.assert_called_once_with(prompt_override=True, save_prompt=False)
+                # Global config untouched
+                self.assertEqual(cfg.get_default_output_dir(), orig_dir)
+                self.assertTrue(cfg.get_default_embed_metadata())
+                # Est. Size rendered with WAV lossless estimate
+                self.assertTrue(any("Est. Size" in s and "~18.3 MB" in s for s in captured_sizes))
+                self.assertTrue(any("WAV (Lossless)" in s for s in captured_sizes))
+            finally:
+                ui_quality.pop_prefetched_info(url)
+
+    def test_single_download_forwards_initial_and_override_quality(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = core_config.ConfigManager(os.path.join(tmp, "cfg.json"))
+            cfg.set_default_mode(None)
+            pf_result = {
+                "output_dir": tmp,
+                "mode": "video",
+                "video_quality": "1080",
+                "audio_format": "mp3",
+                "audio_quality": "192",
+                "embed_metadata": True,
+                "clip_range": None,
+                "subtitles": False,
+                "split_chapters": False,
+                "normalize": False,
+                "sponsorblock": None,
+                "filename_template": None,
+                "organize_mode": "by_platform_and_creator",
+            }
+            with mock.patch.object(single_download, "config_mgr", cfg), \
+                 mock.patch.object(single_download, "clear_terminal"), \
+                 mock.patch.object(single_download, "ask_input", return_value="https://youtu.be/b_dcbA51xis"), \
+                 mock.patch.object(single_download, "choose_single_video_quality", return_value=("video", "720", "mp3", "192")), \
+                 mock.patch.object(single_download, "run_preflight_screen", return_value=pf_result) as mock_pf, \
+                 mock.patch.object(single_download, "download_urls") as mock_dl, \
+                 mock.patch.object(single_download, "pause_prompt"):
+                single_download.run_single_video_menu()
+
+            self.assertEqual(mock_pf.call_args.kwargs["initial_video_quality"], "720")
+            self.assertEqual(mock_dl.call_args.kwargs["video_quality"], "1080")
+            self.assertEqual(mock_dl.call_args.kwargs["organize_mode"], "by_platform_and_creator")
+
+
+class TestPersistentConfigAndSettings(unittest.TestCase):
+    def test_default_config_uses_state_dir_and_migrates_legacy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_cfg = os.path.join(tmp, "state", "config.json")
+            legacy_cwd = os.path.join(tmp, "cwd")
+            os.makedirs(legacy_cwd, exist_ok=True)
+            legacy_file = os.path.join(legacy_cwd, "config.json")
+            with open(legacy_file, "w", encoding="utf-8") as f:
+                json.dump({"default_video_quality": "1440", "default_workers": 3}, f)
+
+            old_cwd = os.getcwd()
+            os.chdir(legacy_cwd)
+            try:
+                with mock.patch.object(core_config, "get_default_config_path", return_value=state_cfg):
+                    cfg = core_config.ConfigManager()
+            finally:
+                os.chdir(old_cwd)
+
+            self.assertEqual(cfg.config_path, os.path.abspath(state_cfg))
+            self.assertTrue(os.path.isfile(state_cfg))
+            self.assertEqual(cfg.get_default_video_quality(), "1440")
+            self.assertEqual(cfg.get_default_workers(), 3)
+
+    def test_cli_speed_limit_does_not_mutate_config_and_respects_defaults(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = core_config.ConfigManager(os.path.join(tmp, "cfg.json"))
+            cfg.set_default_mode("audio")
+            cfg.set_default_audio_format("flac")
+            cfg.set_default_audio_quality("best")
+            cfg.set_default_speed_limit(None)
+            with mock.patch.object(haustus, "config_mgr", cfg), \
+                 mock.patch.object(sys, "argv", ["haustus.py", "--speed-limit", "3M", "https://youtu.be/b_dcbA51xis"]), \
+                 mock.patch("features.downloader.download_urls") as mock_dl:
+                haustus.main()
+
+            self.assertIsNone(cfg.get_default_speed_limit())
+            kwargs = mock_dl.call_args.kwargs
+            self.assertEqual(kwargs["mode"], "audio")
+            self.assertEqual(kwargs["audio_format"], "flac")
+            self.assertEqual(kwargs["speed_limit"], "3M")
+
+    def test_build_ydl_options_stores_subtitle_pps_and_speed_override(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = core_config.ConfigManager(os.path.join(tmp, "cfg.json"))
+            cfg.set_default_speed_limit("10M")
+            with mock.patch.object(dl_worker, "config_mgr", cfg):
+                opts, _ = dl_worker.build_ydl_options(
+                    cleaned_urls=["https://youtu.be/b_dcbA51xis"],
+                    abs_output_dir=tmp,
+                    initial_plat="youtube",
+                    organize_mode="flat",
+                    mode="video",
+                    video_quality="1080",
+                    audio_format="mp3",
+                    audio_quality="192",
+                    embed_metadata=True,
+                    sponsorblock="sponsors_only",
+                    clip_range=None,
+                    subtitles=True,
+                    smart_filters=None,
+                    proxy=None,
+                    use_aria2=False,
+                    cookie_file=None,
+                    browser=None,
+                    ydl_logger=mock.MagicMock(),
+                    progress_hook=lambda d: None,
+                    postprocessor_hook=lambda d: None,
+                    finished_collector=lambda d: None,
+                    verbose=False,
+                    split_chapters=True,
+                    speed_limit="2M",
+                )
+            self.assertEqual(opts["_subtitle_pps"], [{"key": "FFmpegEmbedSubtitle"}])
+            self.assertEqual(opts["ratelimit"], 2 * 1024 * 1024)
+            merged = ytdl_format.merge_extra_postprocessors([], opts)
+            keys = [p["key"] for p in merged]
+            self.assertIn("SponsorBlock", keys)
+            self.assertIn("FFmpegSplitChapters", keys)
+            self.assertIn("FFmpegEmbedSubtitle", keys)
+
+
+class TestPlatformAndMediaBugfixes(unittest.TestCase):
+    def test_resolve_creator_target_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            flat = platforms_base.resolve_creator_target_dir(tmp, "Creator", {"_organize_mode": "flat"})
+            self.assertEqual(flat, tmp)
+            nested = platforms_base.resolve_creator_target_dir(
+                tmp, "My Creator!", {"_organize_mode": "by_platform_and_creator"}
+            )
+            self.assertTrue(os.path.isdir(nested))
+            self.assertEqual(os.path.basename(nested), "My Creator!")
+
+    def test_youtube_preserves_subtitle_embed_postprocessor(self):
+        mock_ydl = mock.MagicMock()
+        mock_ydl.extract_info.return_value = {"id": "vid1", "title": "T", "uploader": "U"}
+        mock_ydl.params = {
+            "_embed_metadata": False,
+            "_subtitle_pps": [{"key": "FFmpegEmbedSubtitle"}],
+            "_sponsorblock_pps": [{"key": "SponsorBlock", "categories": ["sponsor"]}],
+            "_split_chapters_pps": [{"key": "FFmpegSplitChapters", "force_keyframes": False}],
+        }
+        mock_ydl.cookiejar = None
+        seen_opts: dict = {}
+
+        def fake_dl(url, sub_opts, *args, **kwargs):
+            seen_opts.update(sub_opts)
+            return (0, "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch("platforms.youtube._download_youtube_with_anon_fallback", side_effect=fake_dl), \
+                 mock.patch("platforms.youtube.check_disk_presence", return_value=True):
+                platforms_youtube.process_youtube_url(
+                    "https://youtu.be/vid1", tmp, mock_ydl, os.path.join(tmp, "h.txt"), set()
+                )
+        keys = [p["key"] for p in seen_opts.get("postprocessors", [])]
+        self.assertIn("FFmpegEmbedSubtitle", keys)
+        self.assertIn("SponsorBlock", keys)
+        self.assertIn("FFmpegSplitChapters", keys)
+
+    def test_instagram_carousel_respects_embed_metadata_false(self):
+        mock_ydl = mock.MagicMock()
+        mock_ydl.params = {"_embed_metadata": False}
+        mock_ydl.cookiejar = None
+        info = {
+            "id": "CAR1",
+            "uploader": "creator",
+            "entries": [{"id": "c1", "formats": [{"vcodec": "h264", "ext": "mp4"}]}],
+        }
+        seen_opts: dict = {}
+
+        def fake_ydl(opts):
+            seen_opts.update(opts)
+            m = mock.MagicMock()
+            m.__enter__.return_value = m
+            return m
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch("yt_dlp.YoutubeDL", side_effect=fake_ydl), \
+                 mock.patch("platforms.instagram.check_disk_presence", return_value=True):
+                platforms_instagram.process_instagram_post(
+                    info, tmp, mock_ydl, mock.MagicMock(), os.path.join(tmp, "h.txt"), set(), mode="video"
+                )
+        self.assertNotIn("writethumbnail", seen_opts)
+        self.assertNotIn("postprocessors", seen_opts)
+
+    def test_download_file_scopes_tiktok_referer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = os.path.join(tmp, "out.bin")
+            mock_resp = mock.MagicMock()
+            mock_resp.status_code = 200
+            mock_resp.headers = {"Content-Length": "3"}
+            mock_resp.iter_content.return_value = [b"abc"]
+            sess = mock.MagicMock()
+            sess.get.return_value = mock_resp
+
+            media_io.download_file("https://example.com/file.mp4", dest, sess, speed_limit_bytes=0)
+            self.assertNotIn("Referer", sess.get.call_args.kwargs["headers"])
+
+            media_io.download_file("https://www.tiktok.com/media.mp4", dest, sess, speed_limit_bytes=0)
+            self.assertEqual(sess.get.call_args.kwargs["headers"]["Referer"], "https://www.tiktok.com/")
+
+    def test_tag_audio_metadata_dispatches_wav(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wav_path = os.path.join(tmp, "sample.wav")
+            with open(wav_path, "wb") as f:
+                f.write(b"RIFF")
+            with mock.patch("core.archive_store.media_io._tag_wav") as mock_wav:
+                media_io.tag_audio_metadata(wav_path, title="T", artist="A")
+                mock_wav.assert_called_once()
+
+    def test_posix_get_key_bare_esc_does_not_block(self):
+        if sys.platform == "win32":
+            return
+        fake_stdin = mock.MagicMock()
+        fake_stdin.fileno.return_value = 0
+        fake_stdin.read.return_value = "\x1b"
+        with mock.patch("sys.stdin", fake_stdin), \
+             mock.patch("select.select", return_value=([], [], [])), \
+             mock.patch("termios.tcgetattr", return_value=[]), \
+             mock.patch("termios.tcsetattr"), \
+             mock.patch("tty.setraw"):
+            self.assertEqual(ui_theme.get_key(), "esc")
+
+
+if __name__ == "__main__":
+    unittest.main()
