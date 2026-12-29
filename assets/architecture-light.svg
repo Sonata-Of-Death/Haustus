@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 828" width="1000" height="828" role="img" aria-label="Haustus Architecture">
+  <defs>
+    <style>
+      @font-face {
+        font-family: 'A7 Display';
+        src: url('data:font/woff2;base64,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') format('woff2');
+        font-weight: 400;
+        font-style: normal;
+      }
+      @font-face {
+        font-family: 'A7 Pixel';
+        src: url('data:font/woff2;base64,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') format('woff2');
+        font-weight: 400;
+        font-style: normal;
+      }
+    </style>
+    <filter id="a7-glow" x="-20%" y="-40%" width="140%" height="180%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="2.5" result="b1"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="7" result="b2"/>
+      <feMerge>
+        <feMergeNode in="b2"/>
+        <feMergeNode in="b1"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="a7-glow-sm" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="1.8" result="s1"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="4.5" result="s2"/>
+      <feMerge>
+        <feMergeNode in="s2"/>
+        <feMergeNode in="s1"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <pattern id="a7-dash-grid" width="12" height="12" patternUnits="userSpaceOnUse">
+      <path d="M3 6H9" stroke="#A33D08" stroke-width="1.2" stroke-linecap="round"/>
+    </pattern>
+    
+  </defs>
+
+  <!-- Background & A7 quiet segment dash backdrop -->
+  <rect width="1000" height="828" fill="#DCE0E0"/>
+  <rect width="1000" height="828" fill="url(#a7-dash-grid)" opacity="0.05"/>
+  
+  <rect x="0.5" y="0.5" width="999" height="827" fill="none" stroke="#B9C0C1" stroke-width="1"/>
+
+  <!-- Single unified heading -->
+  <text x="500" y="72" text-anchor="middle" fill="#A33D08" font-family="'A7 Display', 'Segoe UI', system-ui, sans-serif" font-size="38" letter-spacing="2">HAUSTUS ARCHITECTURE</text>
+
+  <line x1="50" y1="94" x2="950" y2="94" stroke="#B9C0C1" stroke-width="1"/>
+
+  <!-- Tier 1: USER INTERFACE (TUI / CLI) -->
+  <g>
+    <rect x="50" y="114" width="900" height="136" rx="2" fill="#E8EBEA" stroke="#B9C0C1" stroke-width="1"/>
+    <rect x="50" y="114" width="3" height="136" fill="#A33D08"/>
+    <text x="500" y="142" text-anchor="middle" fill="#A33D08" font-family="'A7 Pixel', 'Cascadia Mono', monospace" font-size="14" letter-spacing="1.4">USER INTERFACE (TUI / CLI)</text>
+
+    <rect x="72" y="160" width="856" height="72" rx="2" fill="#E1E5E4" stroke="#B9C0C1" stroke-width="1"/>
+    <text x="500" y="190" text-anchor="middle" fill="#121110" font-family="'Cairo', 'Segoe UI', system-ui, sans-serif" font-size="15" font-weight="600">Unified Pre-Flight TUI, Interactive Menus &amp; Full CLI</text>
+    <text x="500" y="214" text-anchor="middle" fill="#55595A" font-family="'IBM Plex Mono', 'Cascadia Mono', 'Consolas', monospace" font-size="12">Download Presets  |  Subscriptions  |  Stories Browser  |  Doctor ZIP  |  Self-Updater</text>
+  </g>
+
+  
+  <g>
+    <line x1="500" y1="250" x2="500" y2="286" stroke="#A33D08" stroke-width="1.5"/>
+    <rect x="497" y="247" width="6" height="6" rx="1" fill="#A33D08"/>
+    <path d="M494.5 281L500 289L505.5 281" fill="none" stroke="#A33D08" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
+  </g>
+
+  <!-- Tier 2: CORE INGESTION & NETWORK RESILIENCE -->
+  <g>
+    <rect x="50" y="290" width="900" height="286" rx="2" fill="#E8EBEA" stroke="#B9C0C1" stroke-width="1"/>
+    <rect x="50" y="290" width="3" height="286" fill="#A33D08"/>
+    <text x="500" y="318" text-anchor="middle" fill="#A33D08" font-family="'A7 Pixel', 'Cascadia Mono', monospace" font-size="14" letter-spacing="1.4">CORE INGESTION &amp; NETWORK RESILIENCE</text>
+    
+    <rect x="72" y="336" width="276.0" height="68" rx="2" fill="#E1E5E4" stroke="#B9C0C1" stroke-width="1"/>
+    <text x="210.0" y="365" text-anchor="middle" fill="#121110" font-family="'Cairo', 'Segoe UI', system-ui, sans-serif" font-size="14.5" font-weight="600">Multi-Profile Auth</text>
+    <text x="210.0" y="387" text-anchor="middle" fill="#55595A" font-family="'IBM Plex Mono', 'Cascadia Mono', 'Consolas', monospace" font-size="12">Per-User Storage + Health</text>
+    <rect x="362.0" y="336" width="276.0" height="68" rx="2" fill="#E1E5E4" stroke="#B9C0C1" stroke-width="1"/>
+    <text x="500.0" y="365" text-anchor="middle" fill="#121110" font-family="'Cairo', 'Segoe UI', system-ui, sans-serif" font-size="14.5" font-weight="600">Adaptive Network</text>
+    <text x="500.0" y="387" text-anchor="middle" fill="#55595A" font-family="'IBM Plex Mono', 'Cascadia Mono', 'Consolas', monospace" font-size="12">Public-First + Backoff + CB</text>
+    <rect x="652.0" y="336" width="276.0" height="68" rx="2" fill="#E1E5E4" stroke="#B9C0C1" stroke-width="1"/>
+    <text x="790.0" y="365" text-anchor="middle" fill="#121110" font-family="'Cairo', 'Segoe UI', system-ui, sans-serif" font-size="14.5" font-weight="600">Atomic State</text>
+    <text x="790.0" y="387" text-anchor="middle" fill="#55595A" font-family="'IBM Plex Mono', 'Cascadia Mono', 'Consolas', monospace" font-size="12">Per-User Config + Presets + Subs</text>
+    
+    <rect x="72" y="416" width="856" height="44" rx="2" fill="#E1E5E4" stroke="#B9C0C1" stroke-width="1"/>
+    <text x="500.0" y="445" text-anchor="middle" font-family="'IBM Plex Mono', 'Cascadia Mono', 'Consolas', monospace" font-size="13"><tspan fill="#6F5619" font-weight="600">Parallel Ingestion: </tspan><tspan fill="#121110">1-8 Workers + 16-Stream aria2c + Domain Rate Limiter</tspan></text>
+    <rect x="72" y="466" width="856" height="44" rx="2" fill="#E1E5E4" stroke="#B9C0C1" stroke-width="1"/>
+    <text x="500.0" y="495" text-anchor="middle" font-family="'IBM Plex Mono', 'Cascadia Mono', 'Consolas', monospace" font-size="13"><tspan fill="#6F5619" font-weight="600">Rich Live Dashboard: </tspan><tspan fill="#121110">Multi-Slot Progress, Live FFmpeg Merge, ETA &amp; Full Logs</tspan></text>
+    <rect x="72" y="516" width="856" height="44" rx="2" fill="#E1E5E4" stroke="#B9C0C1" stroke-width="1"/>
+    <text x="500.0" y="545" text-anchor="middle" font-family="'IBM Plex Mono', 'Cascadia Mono', 'Consolas', monospace" font-size="13"><tspan fill="#6F5619" font-weight="600">Smart History &amp; Logs: </tspan><tspan fill="#121110">Disk Verification, Sidecar Map, Rotating Logs &amp; Doctor ZIP</tspan></text>
+  </g>
+
+  
+  <g>
+    <line x1="500" y1="576" x2="500" y2="606" stroke="#A33D08" stroke-width="1.5"/>
+    <rect x="497" y="573" width="6" height="6" rx="1" fill="#A33D08"/>
+    <path d="M494.5 601L500 609L505.5 601" fill="none" stroke="#A33D08" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
+  </g>
+
+  <!-- Tier 3: STUDIO MEDIA POST-PROCESSING -->
+  <g>
+    <rect x="50" y="610" width="900" height="186" rx="2" fill="#E8EBEA" stroke="#B9C0C1" stroke-width="1"/>
+    <rect x="50" y="610" width="3" height="186" fill="#A33D08"/>
+    <text x="500" y="638" text-anchor="middle" fill="#A33D08" font-family="'A7 Pixel', 'Cascadia Mono', monospace" font-size="14" letter-spacing="1.4">STUDIO MEDIA POST-PROCESSING</text>
+    
+    <rect x="72" y="656" width="276.0" height="68" rx="2" fill="#E1E5E4" stroke="#B9C0C1" stroke-width="1"/>
+    <text x="210.0" y="685" text-anchor="middle" fill="#121110" font-family="'Cairo', 'Segoe UI', system-ui, sans-serif" font-size="14.5" font-weight="600">GPU Transcoding</text>
+    <text x="210.0" y="707" text-anchor="middle" fill="#55595A" font-family="'IBM Plex Mono', 'Cascadia Mono', 'Consolas', monospace" font-size="12">NVENC / VAAPI / QSV / AV1</text>
+    <rect x="362.0" y="656" width="276.0" height="68" rx="2" fill="#E1E5E4" stroke="#B9C0C1" stroke-width="1"/>
+    <text x="500.0" y="685" text-anchor="middle" fill="#121110" font-family="'Cairo', 'Segoe UI', system-ui, sans-serif" font-size="14.5" font-weight="600">EBU R128 Audio</text>
+    <text x="500.0" y="707" text-anchor="middle" fill="#55595A" font-family="'IBM Plex Mono', 'Cascadia Mono', 'Consolas', monospace" font-size="12">Two-Pass -16 LUFS + RF64 WAV</text>
+    <rect x="652.0" y="656" width="276.0" height="68" rx="2" fill="#E1E5E4" stroke="#B9C0C1" stroke-width="1"/>
+    <text x="790.0" y="685" text-anchor="middle" fill="#121110" font-family="'Cairo', 'Segoe UI', system-ui, sans-serif" font-size="14.5" font-weight="600">Chapters &amp; Segments</text>
+    <text x="790.0" y="707" text-anchor="middle" fill="#55595A" font-family="'IBM Plex Mono', 'Cascadia Mono', 'Consolas', monospace" font-size="12">SponsorBlock + Split + .srt</text>
+    
+    <rect x="72" y="734" width="856" height="44" rx="2" fill="#E1E5E4" stroke="#B9C0C1" stroke-width="1"/>
+    <text x="500.0" y="763" text-anchor="middle" font-family="'IBM Plex Mono', 'Cascadia Mono', 'Consolas', monospace" font-size="13"><tspan fill="#6F5619" font-weight="600">Mutagen Metadata Engine: </tspan><tspan fill="#121110">MP3, MP4/M4A, FLAC, Opus &amp; WAV Tags + Cover Art</tspan></text>
+  </g>
+</svg>
