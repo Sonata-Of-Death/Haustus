@@ -20,7 +20,7 @@ from core.archive import (
     tag_audio_metadata,
 )
 from core.naming import DEFAULT_FILENAME_TEMPLATE, render_direct_filename, validate_template
-from core.ytdl_format import apply_resilient_ytdl_defaults, merge_extra_postprocessors
+from core.ytdl_format import apply_resilient_ytdl_defaults, apply_wav_rf64_args, merge_extra_postprocessors
 from ui.theme import FFMPEG_EXE, console
 
 
@@ -220,6 +220,7 @@ def _download_single_spotify_audio(
     }], ydl.params)
     sub_opts["quiet"] = True
     sub_opts["no_warnings"] = True
+    apply_wav_rf64_args(sub_opts, "audio", audio_format)
     apply_resilient_ytdl_defaults(sub_opts)
 
     download_ok = False

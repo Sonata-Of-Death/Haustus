@@ -303,7 +303,7 @@ class MediaMaestro:
         if fmt == "flac":
             return ["-c:a", "flac"]
         if fmt == "wav":
-            return ["-c:a", "pcm_s16le"]
+            return ["-c:a", "pcm_s16le", "-rf64", "auto"]
         if fmt == "opus":
             return ["-c:a", "libopus", "-b:a", br or "160k"]
         return ["-c:a", "libmp3lame", "-b:a", br or "320k"]

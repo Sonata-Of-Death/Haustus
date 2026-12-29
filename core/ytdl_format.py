@@ -39,6 +39,28 @@ def get_split_chapters_postprocessor() -> list[dict[str, Any]]:
     return [{"key": "FFmpegSplitChapters", "force_keyframes": False}]
 
 
+def get_wav_postprocessor_args() -> dict[str, list[str]]:
+    """Return scoped FFmpeg output args enabling RF64 auto-upgrade for >4 GiB WAV files."""
+    return {
+        "extractaudio+ffmpeg_o": ["-rf64", "auto"],
+        "metadata+ffmpeg_o": ["-rf64", "auto"],
+        "splitchapters+ffmpeg_o": ["-rf64", "auto"],
+    }
+
+
+def apply_wav_rf64_args(ydl_opts: dict[str, Any], mode: str, audio_format: str) -> None:
+    """Attach scoped -rf64 auto args when extracting audio to WAV without affecting other muxers."""
+    if str(mode or "").strip().lower() != "audio":
+        return
+    if str(audio_format or "").strip().lower() != "wav":
+        return
+    pp_args = ydl_opts.get("postprocessor_args")
+    merged = dict(pp_args) if isinstance(pp_args, dict) else {}
+    for key, val in get_wav_postprocessor_args().items():
+        merged[key] = list(val)
+    ydl_opts["postprocessor_args"] = merged
+
+
 def merge_extra_postprocessors(
     base_pps: list[dict[str, Any]] | None,
     ydl_params: dict[str, Any] | None,
@@ -75,16 +97,19 @@ def get_ydl_format(
 
     if mode == "audio":
         pps: list[dict[str, Any]] = []
+        clean_af = str(audio_format).lower()
         preferred_q = "0" if str(audio_quality).lower() == "best" else str(audio_quality)
         pps.append({
             "key": "FFmpegExtractAudio",
-            "preferredcodec": str(audio_format).lower(),
+            "preferredcodec": clean_af,
             "preferredquality": preferred_q,
         })
         if embed_metadata:
             pps.append({"key": "FFmpegMetadata", "add_metadata": True})
-            pps.append({"key": "FFmpegThumbnailsConvertor", "format": "jpg"})
-            pps.append({"key": "EmbedThumbnail", "already_have_thumbnail": False})
+            # yt-dlp's EmbedThumbnailPP does not support .wav; Mutagen handles RIFF WAV cover art.
+            if clean_af != "wav":
+                pps.append({"key": "FFmpegThumbnailsConvertor", "format": "jpg"})
+                pps.append({"key": "EmbedThumbnail", "already_have_thumbnail": False})
         fmt = f"bestaudio[language^={clean_lang}]/bestaudio/best" if clean_lang else "bestaudio/best"
         return (fmt, pps)
 
