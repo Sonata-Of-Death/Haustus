@@ -164,7 +164,13 @@ class TestModularArchitectureAndBugFixes(unittest.TestCase):
 
     def test_instagram_stories_and_highlights_dispatch(self):
         c_file = core_cookies.prepare_cookies("sessionid_stories_1234567890", save_profile=False)
-        with patch_everywhere("download_urls") as mock_dl:
+        with (
+            patch_everywhere("download_urls") as mock_dl,
+            mock.patch(
+                "platforms.instagram_stories._fetch_stories_with_fallback",
+                return_value=(None, "failed", None),
+            ),
+        ):
             platforms_instagram.download_instagram_stories_or_highlights(
                 "@sample_creator",
                 output_dir=self.tmp_dir.name,
