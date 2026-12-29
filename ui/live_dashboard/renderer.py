@@ -75,7 +75,16 @@ def build_header_panel(dash: Any, b_box: Any) -> Panel:
 def build_batch_panel(dash: Any, w: int, b_box: Any) -> Panel:
     cur = dash._current_item_idx
     tot = max(1, dash._total_items)
-    if dash._worker_count > 1:
+    single_merging = (
+        tot == 1
+        and dash._worker_count == 1
+        and dash._stage == "merge"
+        and dash._merge_percent is not None
+    )
+    if single_merging:
+        batch_pct = float(dash._merge_percent)
+        cur_disp = 1
+    elif dash._worker_count > 1:
         completed = dash._done_count + dash._skip_count + dash._fail_count
         active_frac = sum((s.percent / 100.0) for s in dash._slots.values() if s.active)
         batch_pct = ((completed + active_frac) / tot) * 100.0 if tot > 0 else 0.0
@@ -94,7 +103,8 @@ def build_batch_panel(dash: Any, w: int, b_box: Any) -> Panel:
     batch_table.add_column(ratio=1)
     batch_table.add_row(make_progress_bar(batch_pct, width=b_width))
 
-    batch_title = f"BATCH   {cur_disp} of {tot}   {batch_pct:.0f}%"
+    prefix_lbl = str(getattr(dash, "_merge_label", "Merging")).upper() if single_merging else "BATCH"
+    batch_title = f"{prefix_lbl}   {cur_disp} of {tot}   {batch_pct:.0f}%"
     if tot > 1 and getattr(dash, "_batch_eta_str", "--:--") != "--:--":
         batch_title += f"   [Total ETA: {dash._batch_eta_str}]"
 
@@ -125,7 +135,8 @@ def build_active_slots_panel(dash: Any, w: int, h: int, b_box: Any) -> Panel:
             (f"[{slot.mode} {slot.quality} {slot.platform}]  ", f"{A7_BRASS}"),
             (f"[{slot.stage.capitalize()}]", f"bold {A7_OK}" if slot.stage in ("merge", "tag") else f"dim {A7_MUTED}"),
         )
-        bar = make_progress_bar(slot.percent, width=bar_w)
+        slot_pct = slot.merge_percent if (slot.stage == "merge" and slot.merge_percent is not None) else slot.percent
+        bar = make_progress_bar(slot_pct, width=bar_w)
         bot = Text.assemble(
             ("     ", ""),
             bar,
@@ -169,7 +180,12 @@ def build_current_panel(
         c_table.add_row("")
 
     item_bar_w = 20 if not is_narrow else max(16, w - 20)
-    c_table.add_row(make_progress_bar(dash._percent, width=item_bar_w))
+    display_pct = (
+        dash._merge_percent
+        if (dash._stage == "merge" and getattr(dash, "_merge_percent", None) is not None)
+        else dash._percent
+    )
+    c_table.add_row(make_progress_bar(display_pct, width=item_bar_w))
 
     if tot > 1 and getattr(dash, "_batch_eta_str", "--:--") != "--:--":
         metrics_t = Text.assemble(
@@ -286,10 +302,18 @@ def build_full_log_overlay(dash: Any, w: int, h: int, p_head: Panel, b_box: Any)
     """Render non-blocking full-screen wrapped log viewer while downloads keep running."""
     cur = dash._current_item_idx
     tot = max(1, dash._total_items)
-    batch_pct = max(0.0, min(100.0, ((cur - 1 + (dash._percent / 100.0)) / tot) * 100.0))
+    item_pct = (
+        dash._merge_percent
+        if (dash._stage == "merge" and getattr(dash, "_merge_percent", None) is not None)
+        else dash._percent
+    )
+    if tot == 1 and dash._stage == "merge" and getattr(dash, "_merge_percent", None) is not None:
+        batch_pct = max(0.0, min(100.0, float(dash._merge_percent)))
+    else:
+        batch_pct = max(0.0, min(100.0, ((cur - 1 + (dash._percent / 100.0)) / tot) * 100.0))
     compact_status = Text.assemble(
         (f"BATCH {cur}/{tot} ({batch_pct:.0f}%)  ", f"bold {A7_SIGNAL}"),
-        (f"Item: {dash._percent:.0f}%  ", f"bold {A7_TEXT}"),
+        (f"Item: {item_pct:.0f}%  ", f"bold {A7_TEXT}"),
         (f"{dash._speed_str}  ", f"{A7_BRASS}"),
         (f"ETA {dash._eta_str}", f"dim {A7_MUTED}"),
     )

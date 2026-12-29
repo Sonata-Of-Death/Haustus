@@ -43,6 +43,8 @@ class WorkerSlot:
     size_str: str = "- / -"
     stage: str = "idle"
     active: bool = False
+    merge_percent: float | None = None
+    merge_label: str = "Merging"
 
 
 def _fmt_bytes(b: float) -> str:

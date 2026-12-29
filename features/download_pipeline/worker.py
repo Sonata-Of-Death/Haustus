@@ -11,6 +11,7 @@ from core.naming import compile_ydl_outtmpl
 from core.urls import is_youtube_url
 from core.ytdl_format import (
     apply_resilient_ytdl_defaults,
+    apply_wav_rf64_args,
     get_split_chapters_postprocessor,
     get_sponsorblock_postprocessors,
     get_ydl_format,
@@ -63,6 +64,7 @@ def build_ydl_options(
     filename_template: str | None = None,
     split_chapters: bool = False,
     speed_limit: str | None = None,
+    ffmpeg_progress_cb: Callable[[float, str, str, str], None] | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     """Build yt-dlp options dictionary and return (ydl_opts, filtered_urls)."""
     audio_lang = config_mgr.get_preferred_audio_lang()
@@ -197,6 +199,8 @@ def build_ydl_options(
     ydl_opts["logger"] = ydl_logger
     ydl_opts["progress_hooks"] = [progress_hook, finished_collector]
     ydl_opts["postprocessor_hooks"] = [postprocessor_hook]
+    if ffmpeg_progress_cb is not None:
+        ydl_opts["_ffmpeg_progress_cb"] = ffmpeg_progress_cb
 
     if use_aria2 and shutil.which("aria2c"):
         if verbose:
@@ -212,5 +216,6 @@ def build_ydl_options(
     elif browser:
         ydl_opts["cookiesfrombrowser"] = (browser.lower(),)
 
+    apply_wav_rf64_args(ydl_opts, mode, audio_format)
     apply_resilient_ytdl_defaults(ydl_opts)
     return ydl_opts, filtered_urls

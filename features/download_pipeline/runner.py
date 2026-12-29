@@ -230,6 +230,7 @@ def _run_parallel_batch(
                 filename_template=active_template,
                 split_chapters=split_chapters,
                 speed_limit=speed_limit,
+                ffmpeg_progress_cb=lambda pct, spd, eta, lbl: dashboard.update_slot_merge_progress(worker_id, pct, spd, eta, lbl),
             )
 
             _acquire_domain_limiter(limiters, url)
@@ -559,6 +560,7 @@ def download_urls(
             filename_template=active_template,
             split_chapters=split_chapters,
             speed_limit=speed_limit,
+            ffmpeg_progress_cb=dashboard.update_merge_progress,
         )
 
         session = requests.Session()

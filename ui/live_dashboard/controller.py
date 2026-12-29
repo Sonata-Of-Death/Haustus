@@ -14,6 +14,7 @@ from rich.table import Table
 from ui.live_dashboard import hooks as _hooks
 from ui.live_dashboard import input_handler as _input
 from ui.live_dashboard import renderer as _renderer
+from ui.live_dashboard.ffmpeg_progress import install_ffmpeg_progress_hook
 from ui.live_dashboard.logging_io import _StderrLogCapture
 from ui.live_dashboard.models import (
     MAX_LOG_HISTORY,
@@ -50,6 +51,8 @@ class RichLiveDownloadDashboard:
         self._item_start_time = 0.0
         self._size_str = "- / -"
         self._percent = 0.0
+        self._merge_percent: float | None = None
+        self._merge_label = "Merging"
         self._stage = "download"
         self._logs: list[tuple[str, str]] = []
         self._log_offset = 0
@@ -107,6 +110,8 @@ class RichLiveDownloadDashboard:
             slot.eta_str = "--:--"
             slot.size_str = "- / -"
             slot.stage = "download"
+            slot.merge_percent = None
+            slot.merge_label = "Merging"
             slot.active = True
             if 0 <= index - 1 < len(self._queue):
                 self._queue[index - 1]["status"] = "RUN"
@@ -119,6 +124,44 @@ class RichLiveDownloadDashboard:
 
     def update_slot_postprocessor(self, worker_id: int, d: dict) -> None:
         _hooks.update_slot_postprocessor(self, worker_id, d)
+
+    def update_merge_progress(
+        self,
+        percent: float,
+        speed_str: str = "",
+        eta_str: str = "--:--",
+        label: str = "Merging",
+    ) -> None:
+        """Update live FFmpeg merge/conversion progress for sequential mode."""
+        with self._lock:
+            self._stage = "merge"
+            self._merge_percent = max(0.0, min(100.0, float(percent)))
+            self._merge_label = label or "Merging"
+            if speed_str:
+                self._speed_str = speed_str
+            self._eta_str = eta_str or "--:--"
+        self.refresh()
+
+    def update_slot_merge_progress(
+        self,
+        worker_id: int,
+        percent: float,
+        speed_str: str = "",
+        eta_str: str = "--:--",
+        label: str = "Merging",
+    ) -> None:
+        """Update live FFmpeg merge/conversion progress for a single parallel worker slot."""
+        with self._lock:
+            slot = self._slots.get(worker_id)
+            if not slot:
+                return
+            slot.stage = "merge"
+            slot.merge_percent = max(0.0, min(100.0, float(percent)))
+            slot.merge_label = label or "Merging"
+            if speed_str:
+                slot.speed_str = speed_str
+            slot.eta_str = eta_str or "--:--"
+        self.refresh()
 
     def finish_slot(self, worker_id: int, index: int, status: str = "DONE", log_msg: str = "") -> None:
         """Mark a parallel worker's item complete and release the slot."""
@@ -332,6 +375,8 @@ class RichLiveDownloadDashboard:
             self._item_start_time = time.time()
             self._stage = "download"
             self._percent = 0.0
+            self._merge_percent = None
+            self._merge_label = "Merging"
             self._speed_str = "--.- MB/s"
             self._eta_str = "--:--"
             self._size_str = "- / -"
@@ -418,6 +463,7 @@ class RichLiveDownloadDashboard:
     def start(self) -> None:
         with self._lock:
             self._running = True
+            install_ffmpeg_progress_hook()
             self._log_offset = 0
             self._log_overlay_open = False
             self._overlay_offset = 0

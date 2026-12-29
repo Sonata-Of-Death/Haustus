@@ -4,6 +4,7 @@ import re
 import time
 from typing import Any
 
+from ui.live_dashboard.ffmpeg_progress import resolve_ffmpeg_action_label
 from ui.live_dashboard.models import WorkerSlot, _fmt_bytes, _fmt_eta, _fmt_speed
 
 
@@ -140,21 +141,31 @@ def process_postprocessor_hook(dash: Any, d: dict) -> None:
     dash.poll_live_keys()
     status = d.get("status")
     postprocessor = str(d.get("postprocessor", ""))
+    is_merge_pp = any(
+        k in postprocessor
+        for k in ("Merger", "Fixup", "ExtractAudio", "VideoRemuxer", "Remuxer", "SplitChapters", "ModifyChapters")
+    )
     with dash._lock:
         if status == "started":
-            if any(k in postprocessor for k in ("Merger", "Fixup", "ExtractAudio", "VideoRemuxer", "Remuxer")):
+            if is_merge_pp:
+                label = resolve_ffmpeg_action_label(postprocessor)
                 dash._stage = "merge"
                 dash._percent = 100.0
-                dash._speed_str = "Merging..."
-                dash._eta_str = "00:00"
-                dash.add_log("[INFO]", "Merging media streams (ffmpeg)...")
+                dash._merge_percent = 0.0
+                dash._merge_label = label
+                dash._speed_str = f"{label}..."
+                dash._eta_str = "--:--"
+                dash.add_log("[INFO]", f"{label} media streams (ffmpeg)...")
             elif any(k in postprocessor for k in ("Metadata", "Thumb", "EmbedSubtitle", "AtomicParsley")):
                 dash._stage = "tag"
                 dash._percent = 100.0
+                dash._merge_percent = None
                 dash._speed_str = "Tagging..."
                 dash._eta_str = "00:00"
                 dash.add_log("[INFO]", "Embedding metadata & artwork...")
         elif status == "finished":
+            if is_merge_pp:
+                dash._merge_percent = 100.0
             info = d.get("info_dict") or {}
             final_f = info.get("_filename") or info.get("filepath")
             if final_f:
@@ -207,18 +218,32 @@ def update_slot_progress(dash: Any, worker_id: int, d: dict) -> None:
 def update_slot_postprocessor(dash: Any, worker_id: int, d: dict) -> None:
     """Update worker slot stage during ffmpeg merge or metadata tagging."""
     pp = str(d.get("postprocessor", ""))
-    if d.get("status") != "started":
+    status = d.get("status")
+    is_merge_pp = any(
+        k in pp
+        for k in ("Merger", "Fixup", "ExtractAudio", "Remuxer", "SplitChapters", "ModifyChapters")
+    )
+    if status not in ("started", "finished"):
         return
     with dash._lock:
         slot = dash._slots.get(worker_id)
         if not slot:
             return
-        if any(k in pp for k in ("Merger", "Fixup", "ExtractAudio", "Remuxer")):
-            slot.stage = "merge"
-            slot.speed_str = "Merging..."
-            slot.percent = 100.0
-        elif any(k in pp for k in ("Metadata", "Thumb", "EmbedSubtitle", "AtomicParsley")):
-            slot.stage = "tag"
-            slot.speed_str = "Tagging..."
-            slot.percent = 100.0
+        if status == "started":
+            if is_merge_pp:
+                label = resolve_ffmpeg_action_label(pp)
+                slot.stage = "merge"
+                slot.merge_percent = 0.0
+                slot.merge_label = label
+                slot.speed_str = f"{label}..."
+                slot.eta_str = "--:--"
+                slot.percent = 100.0
+            elif any(k in pp for k in ("Metadata", "Thumb", "EmbedSubtitle", "AtomicParsley")):
+                slot.stage = "tag"
+                slot.merge_percent = None
+                slot.speed_str = "Tagging..."
+                slot.eta_str = "00:00"
+                slot.percent = 100.0
+        elif status == "finished" and is_merge_pp:
+            slot.merge_percent = 100.0
     dash.refresh()
