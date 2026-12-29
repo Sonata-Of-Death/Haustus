@@ -32,6 +32,10 @@ from core.ytdl_format import (
     merge_extra_postprocessors,
 )
 from platforms.base import resolve_collection_target_dir, resolve_creator_target_dir, run_collection_inventory
+from platforms.instagram_stories import (  # noqa: F401
+    download_instagram_stories_or_highlights,
+    process_instagram_story_or_highlight_url,
+)
 from ui.components import ask_input
 from ui.theme import console
 
@@ -407,64 +411,6 @@ def process_instagram_post(
         else:
             console.print(f"[bold red]  [-] Reel download failed or empty file (ID: {post_id})[/bold red]")
             return RESULT_FAILED
-
-def download_instagram_stories_or_highlights(
-    user_or_url: str,
-    output_dir: str = DEFAULT_OUTPUT_DIR,
-    cookie_file: str = None,
-    mode: str = "video",
-    video_quality: str = "best",
-    audio_format: str = "mp3",
-    audio_quality: str = "192",
-    delay: float = 2.0,
-    embed_metadata: bool = None,
-    kind: str = "stories",
-):
-    """Download Instagram stories or highlights."""
-    from features.downloader import download_urls
-    cookie_path = get_effective_instagram_cookie_file(cookie_file) or prepare_cookies(cookie_file, save_profile=False)
-    if not cookie_path or not os.path.isfile(cookie_path):
-        console.print("[bold yellow][!] Instagram Stories & Highlights require an authenticated session.[/bold yellow]")
-        raw_c = ask_input("[bold cyan]Please paste your Instagram sessionid directly[/bold cyan]")
-        if not raw_c:
-            console.print("[bold red][-] No cookie provided. Aborting Stories/Highlights download.[/bold red]")
-            return
-        cookie_path = prepare_cookies(raw_c)
-
-    target = user_or_url.strip()
-    if target.startswith("http"):
-        story_url = target
-        m_u = re.search(r"instagram\.com/(?:stories/)?([^/?#]+)", target)
-        sub_name = m_u.group(1) if m_u else "stories"
-    else:
-        clean_user = target.lstrip("@").strip()
-        sub_name = clean_user
-        if kind == "highlights":
-            hl_id = ask_input("[bold cyan]Enter Highlight ID or full Highlight URL (https://www.instagram.com/stories/highlights/...)[/bold cyan]")
-            if not hl_id:
-                return
-            if hl_id.strip().startswith("http"):
-                story_url = hl_id.strip()
-            else:
-                story_url = f"https://www.instagram.com/stories/highlights/{hl_id.strip().strip('/')}/"
-        else:
-            story_url = f"https://www.instagram.com/stories/{clean_user}/"
-
-    target_dir = os.path.join(output_dir, f"instagram_{sub_name}_{kind}")
-    os.makedirs(target_dir, exist_ok=True)
-    console.print(f"[bold cyan][*] Fetching Instagram {kind.capitalize()}: {story_url}[/bold cyan]")
-    download_urls(
-        [story_url],
-        output_dir=target_dir,
-        cookie_file=cookie_path,
-        mode=mode,
-        video_quality=video_quality,
-        audio_format=audio_format,
-        audio_quality=audio_quality,
-        delay=delay,
-        embed_metadata=embed_metadata,
-        is_bulk=True,
-    )
 
 def fetch_instagram_saved_posts_urls(session: requests.Session) -> list[str]:
     """Fetch all saved post URLs directly from Instagram's official Web Feed API."""
