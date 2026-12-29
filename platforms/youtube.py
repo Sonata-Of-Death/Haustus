@@ -32,9 +32,11 @@ from core.naming import resolve_handler_outtmpl
 from core.ytdl_format import (
     apply_resilient_ytdl_defaults,
     get_ydl_format,
+    merge_extra_postprocessors,
 )
 from platforms.base import (
     filter_playlist_items,
+    resolve_creator_target_dir,
 )
 from ui.components import ask_input, interactive_select
 from ui.dashboard import interruptible_sleep
@@ -438,12 +440,7 @@ def process_youtube_url(
                     embed_metadata=embed_meta,
                     audio_lang=ydl.params.get("_audio_lang"),
                 )
-                sb_pps = ydl.params.get("_sponsorblock_pps") or []
-                if sb_pps:
-                    pps = list(pps) + list(sb_pps)
-                ch_pps = ydl.params.get("_split_chapters_pps") or []
-                if ch_pps:
-                    pps = list(pps) + list(ch_pps)
+                pps = merge_extra_postprocessors(pps, ydl.params)
                 sub_opts["format"] = fmt_str
                 if pps:
                     sub_opts["postprocessors"] = pps
@@ -501,11 +498,11 @@ def process_youtube_url(
             video_id = info.get("id") or str(int(time.time()))
             title = sanitize_filename(info.get("title") or "youtube_video")
             uploader = sanitize_filename(info.get("uploader") or info.get("channel") or "youtube_user")
-            target_dir = output_dir
-            if ydl.params.get("_organize_mode") == "by_platform_and_creator":
-                creator_name = sanitize_filename(info.get("uploader") or info.get("channel") or "Unknown", max_len=60)
-                target_dir = os.path.join(output_dir, creator_name)
-                os.makedirs(target_dir, exist_ok=True)
+            target_dir = resolve_creator_target_dir(
+                output_dir,
+                info.get("uploader") or info.get("channel") or "Unknown",
+                ydl.params,
+            )
 
             if is_archived(archive_set, video_id, "youtube", output_dir=target_dir, title=title, mode=mode):
                 console.print(f"[bold blue]  [>>] [SKIPPED] Already downloaded previously (YouTube ID: {video_id})[/bold blue]")
@@ -534,12 +531,7 @@ def process_youtube_url(
                 embed_metadata=embed_meta,
                 audio_lang=ydl.params.get("_audio_lang"),
             )
-            sb_pps = ydl.params.get("_sponsorblock_pps") or []
-            if sb_pps:
-                pps = list(pps) + list(sb_pps)
-            ch_pps = ydl.params.get("_split_chapters_pps") or []
-            if ch_pps:
-                pps = list(pps) + list(ch_pps)
+            pps = merge_extra_postprocessors(pps, ydl.params)
             sub_opts["format"] = fmt_str
             if pps:
                 sub_opts["postprocessors"] = pps

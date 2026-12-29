@@ -9,6 +9,7 @@ from core.archive import (
     extract_url_item_id,
     get_archive_set,
     is_archived,
+    sanitize_filename,
 )
 from ui.theme import console, print_summary_table
 
@@ -70,6 +71,20 @@ def filter_playlist_items(entries: list, spec: str) -> list:
         return entries
     indices = parse_item_spec(spec, len(entries))
     return [entries[i] for i in indices if 0 <= i < len(entries)]
+
+def resolve_creator_target_dir(
+    output_dir: str,
+    creator: str | None,
+    ydl_params: dict | None,
+) -> str:
+    """Create and return a creator subfolder when organize_mode is 'by_platform_and_creator'."""
+    if isinstance(ydl_params, dict) and ydl_params.get("_organize_mode") == "by_platform_and_creator":
+        creator_name = sanitize_filename(str(creator).strip(), max_len=60) if (creator and str(creator).strip()) else "Unknown"
+        target_dir = os.path.join(output_dir, creator_name)
+        os.makedirs(target_dir, exist_ok=True)
+        return target_dir
+    return output_dir
+
 
 def resolve_collection_target_dir(output_dir: str, default_subdir: str) -> str:
     """Resolve collection output directory."""

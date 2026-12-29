@@ -23,6 +23,7 @@ from core.naming import resolve_handler_outtmpl
 from core.ytdl_format import (
     apply_resilient_ytdl_defaults,
     get_ydl_format,
+    merge_extra_postprocessors,
 )
 from platforms.base import resolve_collection_target_dir, run_collection_inventory
 from ui.components import ask_input
@@ -211,43 +212,43 @@ def fetch_x_profile_tweet_urls(screen_name: str, cookie_file: str = None) -> lis
     urls = []
     seen = set()
 
-    session = requests.Session()
-    if cookie_file and os.path.isfile(cookie_file):
-        cj = load_cookie_jar(cookie_file)
-        if cj:
-            session.cookies.update(cj)
+    with requests.Session() as session:
+        if cookie_file and os.path.isfile(cookie_file):
+            cj = load_cookie_jar(cookie_file)
+            if cj:
+                session.cookies.update(cj)
 
-    bearer = "AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA"
-    ct0 = ""
-    for c in session.cookies:
-        if c.name == "ct0":
-            ct0 = c.value or ""
-            break
+        bearer = "AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA"
+        ct0 = ""
+        for c in session.cookies:
+            if c.name == "ct0":
+                ct0 = c.value or ""
+                break
 
-    headers = {
-        "authorization": f"Bearer {bearer}",
-        "x-twitter-active-user": "yes",
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
-    }
-    if ct0:
-        headers["x-csrf-token"] = ct0
+        headers = {
+            "authorization": f"Bearer {bearer}",
+            "x-twitter-active-user": "yes",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+        }
+        if ct0:
+            headers["x-csrf-token"] = ct0
 
-    try:
-        resp = session.get(
-            f"https://api.x.com/1.1/statuses/user_timeline.json?screen_name={clean_user}&count=50",
-            headers=headers,
-            timeout=12
-        )
-        if resp.status_code == 200:
-            data = resp.json()
-            if isinstance(data, list):
-                for t in data:
-                    tid = str(t.get("id_str") or t.get("id") or "")
-                    if tid and tid not in seen:
-                        seen.add(tid)
-                        urls.append(f"https://x.com/{clean_user}/status/{tid}")
-    except Exception:
-        pass
+        try:
+            resp = session.get(
+                f"https://api.x.com/1.1/statuses/user_timeline.json?screen_name={clean_user}&count=50",
+                headers=headers,
+                timeout=12
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                if isinstance(data, list):
+                    for t in data:
+                        tid = str(t.get("id_str") or t.get("id") or "")
+                        if tid and tid not in seen:
+                            seen.add(tid)
+                            urls.append(f"https://x.com/{clean_user}/status/{tid}")
+        except Exception:
+            pass
 
     return urls
 
@@ -280,8 +281,10 @@ def process_x_post(
         sub_opts["cookiejar"] = ydl.cookiejar
 
     embed_meta = ydl.params.get("_embed_metadata", True)
+    audio_lang = ydl.params.get("_audio_lang")
     if mode == "audio":
-        fmt_str, pps = get_ydl_format(mode="audio", audio_format=audio_format, audio_quality=audio_quality, embed_metadata=embed_meta)
+        fmt_str, pps = get_ydl_format(mode="audio", audio_format=audio_format, audio_quality=audio_quality, embed_metadata=embed_meta, audio_lang=audio_lang)
+        pps = merge_extra_postprocessors(pps, ydl.params)
         sub_opts["format"] = fmt_str
         sub_opts["postprocessors"] = pps
         if embed_meta:
@@ -295,7 +298,8 @@ def process_x_post(
         )
         console.print(f"[bold magenta]  [AUDIO] Downloading X audio ({audio_format.upper()} @ {audio_quality}k)...[/bold magenta]")
     else:
-        fmt_str, pps = get_ydl_format(mode="video", video_quality=video_quality, embed_metadata=embed_meta)
+        fmt_str, pps = get_ydl_format(mode="video", video_quality=video_quality, embed_metadata=embed_meta, audio_lang=audio_lang)
+        pps = merge_extra_postprocessors(pps, ydl.params)
         sub_opts["format"] = fmt_str
         if pps:
             sub_opts["postprocessors"] = pps
@@ -366,12 +370,12 @@ def download_x_bookmarks(
             console.print("[bold red][-] Error: Failed to parse X cookies.[/bold red]")
             return
 
-        session = requests.Session()
-        session.cookies.update(cj)
-        if proxy:
-            session.proxies = {"http": proxy, "https": proxy}
+        with requests.Session() as session:
+            session.cookies.update(cj)
+            if proxy:
+                session.proxies = {"http": proxy, "https": proxy}
 
-        saved_urls = fetch_x_bookmarks_urls(session)
+            saved_urls = fetch_x_bookmarks_urls(session)
         if not saved_urls:
             console.print("[bold yellow][!] No bookmarks retrieved via API or session expired.[/bold yellow]")
             console.print("[dim]Note: You can also provide your Twitter archive file (e.g. bookmarks.json or data/bookmark.js).[/dim]")
@@ -453,12 +457,12 @@ def download_x_reposts(
             console.print("[bold red][-] Error: Failed to parse X cookies.[/bold red]")
             return
 
-        session = requests.Session()
-        session.cookies.update(cj)
-        if proxy:
-            session.proxies = {"http": proxy, "https": proxy}
+        with requests.Session() as session:
+            session.cookies.update(cj)
+            if proxy:
+                session.proxies = {"http": proxy, "https": proxy}
 
-        repost_urls = fetch_x_reposts_urls(session)
+            repost_urls = fetch_x_reposts_urls(session)
         if not repost_urls:
             console.print("[bold yellow][!] No reposts retrieved via API or session expired.[/bold yellow]")
             console.print("[dim]Note: You can also provide your Twitter archive file (e.g. tweets.json or data/tweets.js).[/dim]")

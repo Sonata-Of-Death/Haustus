@@ -5,19 +5,29 @@ import time
 
 import requests
 
+from core.instances import config_mgr
 from core.ui_bridge import emit
 
 
-def download_file(url: str, save_path: str, session: requests.Session, progress_callback=None) -> bool:
-    """Download binary file with progress updates."""
+def download_file(
+    url: str,
+    save_path: str,
+    session: requests.Session,
+    progress_callback=None,
+    speed_limit_bytes: int | None = None,
+) -> bool:
+    """Download binary file with progress updates and optional bandwidth pacing."""
     headers = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
             "AppleWebKit/537.36 (KHTML, like Gecko) "
             "Chrome/125.0.0.0 Safari/537.36"
         ),
-        "Referer": "https://www.tiktok.com/",
     }
+    if "tiktok" in str(url or "").lower():
+        headers["Referer"] = "https://www.tiktok.com/"
+
+    eff_limit = speed_limit_bytes if speed_limit_bytes is not None else config_mgr.get_speed_limit_bytes()
     try:
         resp = session.get(url, headers=headers, stream=True, timeout=30)
         if resp.status_code != 200:
@@ -44,6 +54,12 @@ def download_file(url: str, save_path: str, session: requests.Session, progress_
                 f.write(chunk)
                 downloaded += len(chunk)
                 now = time.time()
+                if eff_limit and eff_limit > 0:
+                    expected_t = downloaded / float(eff_limit)
+                    elapsed_t = now - start_t
+                    if expected_t > elapsed_t:
+                        time.sleep(min(2.0, expected_t - elapsed_t))
+                        now = time.time()
                 if progress_callback and (now - last_hook_t >= 0.1 or (total_bytes and downloaded >= total_bytes)):
                     dt = now - start_t
                     speed = downloaded / dt if dt > 0 else 0
@@ -248,6 +264,45 @@ def _tag_ogg(
         pass
 
 
+def _tag_wav(
+    file_path: str,
+    title: str | None,
+    artist: str | None,
+    album: str | None,
+    date: str | None,
+    comment: str | None,
+    cover_bytes: bytes | None,
+    mime_type: str,
+) -> None:
+    try:
+        from mutagen.id3 import APIC, COMM, TALB, TDRC, TIT2, TPE1
+        from mutagen.wave import WAVE
+
+        wav = WAVE(file_path)
+        try:
+            wav.add_tags()
+        except Exception:
+            pass
+        if wav.tags is None:
+            return
+        if title:
+            wav.tags["TIT2"] = TIT2(encoding=3, text=str(title))
+        if artist:
+            wav.tags["TPE1"] = TPE1(encoding=3, text=str(artist))
+        if album:
+            wav.tags["TALB"] = TALB(encoding=3, text=str(album))
+        if date:
+            wav.tags["TDRC"] = TDRC(encoding=3, text=str(date)[:10])
+        if comment:
+            wav.tags["COMM"] = COMM(encoding=3, lang="eng", desc="Comment", text=str(comment))
+        if cover_bytes:
+            wav.tags.delall("APIC")
+            wav.tags.add(APIC(encoding=3, mime=mime_type, type=3, desc="Cover", data=cover_bytes))
+        wav.save()
+    except Exception:
+        pass
+
+
 def tag_audio_metadata(
     file_path: str,
     title: str | None = None,
@@ -273,6 +328,8 @@ def tag_audio_metadata(
             _tag_flac(file_path, title, artist, album, date, comment, cover_bytes, mime_type)
         elif ext in (".ogg", ".opus"):
             _tag_ogg(file_path, ext, title, artist, album, date, comment, cover_bytes, mime_type)
+        elif ext == ".wav":
+            _tag_wav(file_path, title, artist, album, date, comment, cover_bytes, mime_type)
     except Exception:
         pass
 

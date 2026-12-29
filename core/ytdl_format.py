@@ -39,6 +39,29 @@ def get_split_chapters_postprocessor() -> list[dict[str, Any]]:
     return [{"key": "FFmpegSplitChapters", "force_keyframes": False}]
 
 
+def merge_extra_postprocessors(
+    base_pps: list[dict[str, Any]] | None,
+    ydl_params: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """Append SponsorBlock, chapter splitting, and subtitle embed postprocessors without duplicates."""
+    merged = list(base_pps or [])
+    if not isinstance(ydl_params, dict):
+        return merged
+    seen_keys = {str(p.get("key") or "") for p in merged if isinstance(p, dict)}
+    for param_key in ("_sponsorblock_pps", "_split_chapters_pps", "_subtitle_pps"):
+        extras = ydl_params.get(param_key) or []
+        for pp in extras:
+            if not isinstance(pp, dict):
+                continue
+            pp_key = str(pp.get("key") or "")
+            if pp_key and pp_key in seen_keys:
+                continue
+            merged.append(pp)
+            if pp_key:
+                seen_keys.add(pp_key)
+    return merged
+
+
 def get_ydl_format(
     mode: str = "video",
     video_quality: str = "best",

@@ -30,6 +30,7 @@ from core.naming import resolve_handler_outtmpl
 from core.ytdl_format import (
     apply_resilient_ytdl_defaults,
     get_ydl_format,
+    merge_extra_postprocessors,
 )
 from ui.components import (
     ask_input,
@@ -38,6 +39,7 @@ from ui.dashboard import (
     check_cancel_requested,
     interruptible_sleep,
 )
+from ui.quality import resolve_embed_metadata
 from ui.theme import (
     FFMPEG_EXE,
     console,
@@ -246,8 +248,10 @@ def process_reddit_post(
         sub_opts["cookiejar"] = ydl.cookiejar
 
     embed_meta = ydl.params.get("_embed_metadata", True)
+    audio_lang = ydl.params.get("_audio_lang")
     if mode == "audio":
-        fmt_str, pps = get_ydl_format(mode="audio", audio_format=audio_format, audio_quality=audio_quality, embed_metadata=embed_meta)
+        fmt_str, pps = get_ydl_format(mode="audio", audio_format=audio_format, audio_quality=audio_quality, embed_metadata=embed_meta, audio_lang=audio_lang)
+        pps = merge_extra_postprocessors(pps, ydl.params)
         sub_opts["format"] = fmt_str
         sub_opts["postprocessors"] = pps
         if embed_meta:
@@ -261,7 +265,8 @@ def process_reddit_post(
         )
         console.print(f"[bold magenta]  [AUDIO] Downloading Reddit audio ({audio_format.upper()} @ {audio_quality}k)...[/bold magenta]")
     else:
-        fmt_str, pps = get_ydl_format(mode="video", video_quality=video_quality, embed_metadata=embed_meta)
+        fmt_str, pps = get_ydl_format(mode="video", video_quality=video_quality, embed_metadata=embed_meta, audio_lang=audio_lang)
+        pps = merge_extra_postprocessors(pps, ydl.params)
         sub_opts["format"] = fmt_str
         if pps:
             sub_opts["postprocessors"] = pps
@@ -300,99 +305,99 @@ def fetch_reddit_feed_posts(
 ) -> list[dict]:
     """Fetch posts from subreddit feed."""
     clean_target = target.strip()
-    session = requests.Session()
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
-        "Accept": "application/json",
-    }
-    if cookie_file and os.path.isfile(cookie_file):
-        cj = load_cookie_jar(cookie_file)
-        if cj:
-            session.cookies.update(cj)
+    with requests.Session() as session:
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+            "Accept": "application/json",
+        }
+        if cookie_file and os.path.isfile(cookie_file):
+            cj = load_cookie_jar(cookie_file)
+            if cj:
+                session.cookies.update(cj)
 
-    current_username = None
-    if clean_target in ("saved", "upvoted", "user/saved", "user/upvoted"):
-        try:
-            me_resp = session.get("https://old.reddit.com/api/me.json", headers=headers, timeout=8)
-            if me_resp.status_code == 200:
-                current_username = me_resp.json().get("data", {}).get("name")
-        except Exception:
-            pass
-        if not current_username:
-            current_username = ask_input("[bold cyan]Enter your Reddit username[/bold cyan]")
-            if not current_username:
-                console.print("[bold red][-] Reddit username required for saved/upvoted posts.[/bold red]")
-                return []
-
-    if clean_target in ("saved", "user/saved"):
-        base_url = f"https://old.reddit.com/user/{current_username}/saved.json"
-    elif clean_target in ("upvoted", "user/upvoted"):
-        base_url = f"https://old.reddit.com/user/{current_username}/upvoted.json"
-    elif clean_target.startswith("u/") or clean_target.startswith("user/") or "reddit.com/user/" in clean_target:
-        u_name = re.sub(r"^(?:https?://[^/]+/)?(?:u|user)/", "", clean_target).strip("/")
-        base_url = f"https://old.reddit.com/user/{u_name}/submitted.json?sort={sort}&t={timeframe}"
-    else:
-        sub_name = re.sub(r"^(?:https?://[^/]+/)?(?:r/)?", "", clean_target).strip("/")
-        base_url = f"https://old.reddit.com/r/{sub_name}/{sort}.json?t={timeframe}"
-
-    collected_posts: list[dict] = []
-    after_token = None
-    max_to_fetch = limit if limit and limit > 0 else 50
-
-    with console.status(f"[bold cyan][*] Querying Reddit API for {clean_target}...[/bold cyan]"):
-        while len(collected_posts) < max_to_fetch:
-            sep = "&" if "?" in base_url else "?"
-            fetch_url = f"{base_url}{sep}limit={min(100, max_to_fetch - len(collected_posts))}"
-            if after_token:
-                fetch_url += f"&after={after_token}"
-
+        current_username = None
+        if clean_target in ("saved", "user/saved", "upvoted", "user/upvoted"):
             try:
-                resp = session.get(fetch_url, headers=headers, timeout=12)
-                if resp.status_code != 200:
-                    if resp.status_code == 403:
-                        console.print("[bold red][!] Reddit blocked anonymous access (HTTP 403). Account cookies are required. Please configure Reddit cookies via settings or --reddit-cookies.[/bold red]")
-                    else:
-                        console.print(f"[bold red][-] Reddit API error: HTTP {resp.status_code}[/bold red]")
-                    break
-                data = resp.json()
-                children = data.get("data", {}).get("children", [])
-                if not children:
-                    break
+                me_resp = session.get("https://old.reddit.com/api/me.json", headers=headers, timeout=8)
+                if me_resp.status_code == 200:
+                    current_username = me_resp.json().get("data", {}).get("name")
+            except Exception:
+                pass
+            if not current_username:
+                current_username = ask_input("[bold cyan]Enter your Reddit username[/bold cyan]")
+                if not current_username:
+                    console.print("[bold red][-] Reddit username required for saved/upvoted posts.[/bold red]")
+                    return []
 
-                for child in children:
-                    p = child.get("data", {})
-                    post_id = p.get("id")
-                    if not post_id:
-                        continue
-                    post_dict = {
-                        "id": post_id,
-                        "title": p.get("title") or "Untitled Reddit Post",
-                        "author": p.get("author") or "unknown",
-                        "subreddit": p.get("subreddit") or "",
-                        "url": p.get("url") or (f"https://www.reddit.com{p.get('permalink')}" if p.get("permalink") else ""),
-                        "permalink": f"https://www.reddit.com{p.get('permalink')}" if p.get("permalink") else "",
-                        "is_video": bool(p.get("is_video")),
-                        "is_gallery": bool(p.get("is_gallery") or p.get("media_metadata")),
-                        "media_metadata": p.get("media_metadata"),
-                        "gallery_data": p.get("gallery_data"),
-                        "post_hint": p.get("post_hint", ""),
-                        "created_utc": p.get("created_utc", 0),
-                        "score": p.get("score", 0),
-                        "upvote_ratio": p.get("upvote_ratio", 0.0),
-                        "domain": p.get("domain", ""),
-                        "over_18": p.get("over_18", False),
-                        "duration": p.get("media", {}).get("reddit_video", {}).get("duration") if p.get("media") else None,
-                    }
-                    collected_posts.append(post_dict)
-                    if len(collected_posts) >= max_to_fetch:
+        if clean_target in ("saved", "user/saved"):
+            base_url = f"https://old.reddit.com/user/{current_username}/saved.json"
+        elif clean_target in ("upvoted", "user/upvoted"):
+            base_url = f"https://old.reddit.com/user/{current_username}/upvoted.json"
+        elif clean_target.startswith("u/") or clean_target.startswith("user/") or "reddit.com/user/" in clean_target:
+            u_name = re.sub(r"^(?:https?://[^/]+/)?(?:u|user)/", "", clean_target).strip("/")
+            base_url = f"https://old.reddit.com/user/{u_name}/submitted.json?sort={sort}&t={timeframe}"
+        else:
+            sub_name = re.sub(r"^(?:https?://[^/]+/)?(?:r/)?", "", clean_target).strip("/")
+            base_url = f"https://old.reddit.com/r/{sub_name}/{sort}.json?t={timeframe}"
+
+        collected_posts: list[dict] = []
+        after_token = None
+        max_to_fetch = limit if limit and limit > 0 else 50
+
+        with console.status(f"[bold cyan][*] Querying Reddit API for {clean_target}...[/bold cyan]"):
+            while len(collected_posts) < max_to_fetch:
+                sep = "&" if "?" in base_url else "?"
+                fetch_url = f"{base_url}{sep}limit={min(100, max_to_fetch - len(collected_posts))}"
+                if after_token:
+                    fetch_url += f"&after={after_token}"
+
+                try:
+                    resp = session.get(fetch_url, headers=headers, timeout=12)
+                    if resp.status_code != 200:
+                        if resp.status_code == 403:
+                            console.print("[bold red][!] Reddit blocked anonymous access (HTTP 403). Account cookies are required. Please configure Reddit cookies via settings or --reddit-cookies.[/bold red]")
+                        else:
+                            console.print(f"[bold red][-] Reddit API error: HTTP {resp.status_code}[/bold red]")
+                        break
+                    data = resp.json()
+                    children = data.get("data", {}).get("children", [])
+                    if not children:
                         break
 
-                after_token = data.get("data", {}).get("after")
-                if not after_token:
+                    for child in children:
+                        p = child.get("data", {})
+                        post_id = p.get("id")
+                        if not post_id:
+                            continue
+                        post_dict = {
+                            "id": post_id,
+                            "title": p.get("title") or "Untitled Reddit Post",
+                            "author": p.get("author") or "unknown",
+                            "subreddit": p.get("subreddit") or "",
+                            "url": p.get("url") or (f"https://www.reddit.com{p.get('permalink')}" if p.get("permalink") else ""),
+                            "permalink": f"https://www.reddit.com{p.get('permalink')}" if p.get("permalink") else "",
+                            "is_video": bool(p.get("is_video")),
+                            "is_gallery": bool(p.get("is_gallery") or p.get("media_metadata")),
+                            "media_metadata": p.get("media_metadata"),
+                            "gallery_data": p.get("gallery_data"),
+                            "post_hint": p.get("post_hint", ""),
+                            "created_utc": p.get("created_utc", 0),
+                            "score": p.get("score", 0),
+                            "upvote_ratio": p.get("upvote_ratio", 0.0),
+                            "domain": p.get("domain", ""),
+                            "over_18": p.get("over_18", False),
+                            "duration": p.get("media", {}).get("reddit_video", {}).get("duration") if p.get("media") else None,
+                        }
+                        collected_posts.append(post_dict)
+                        if len(collected_posts) >= max_to_fetch:
+                            break
+
+                    after_token = data.get("data", {}).get("after")
+                    if not after_token:
+                        break
+                except Exception as e:
+                    console.print(f"[bold red][-] Error querying Reddit API: {e}[/bold red]")
                     break
-            except Exception as e:
-                console.print(f"[bold red][-] Error querying Reddit API: {e}[/bold red]")
-                break
 
     return collected_posts
 
@@ -451,19 +456,15 @@ def download_reddit_feed(
     else:
         archive_set = set()
 
-    session = requests.Session()
-    if cookie_file and os.path.isfile(cookie_file):
-        cj = load_cookie_jar(cookie_file)
-        if cj:
-            session.cookies.update(cj)
-
-    fmt_str, pps = get_ydl_format(mode=mode, video_quality=video_quality, audio_format=audio_format, audio_quality=audio_quality, embed_metadata=bool(embed_metadata))
+    eff_embed = resolve_embed_metadata() if embed_metadata is None else bool(embed_metadata)
+    fmt_str, pps = get_ydl_format(mode=mode, video_quality=video_quality, audio_format=audio_format, audio_quality=audio_quality, embed_metadata=eff_embed)
     ydl_opts = {
         "format": fmt_str,
         "merge_output_format": "mp4",
         "ignoreerrors": True,
         "quiet": True,
         "no_warnings": True,
+        "_embed_metadata": eff_embed,
     }
     if pps:
         ydl_opts["postprocessors"] = pps
@@ -474,25 +475,30 @@ def download_reddit_feed(
 
     successful, skipped, failed = 0, 0, 0
     apply_resilient_ytdl_defaults(ydl_opts)
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        for idx, post in enumerate(filtered_posts, 1):
-            if check_cancel_requested():
-                break
-            console.print(f"[bold cyan][{idx}/{len(filtered_posts)}] Processing Reddit Post:[/bold cyan] {post.get('title')}")
-            res = process_reddit_post(
-                post, output_dir, ydl, session, archive_path, archive_set,
-                mode=mode, video_quality=video_quality,
-                audio_format=audio_format, audio_quality=audio_quality
-            )
-            if res == RESULT_DOWNLOADED:
-                successful += 1
-            elif res == RESULT_SKIPPED:
-                skipped += 1
-            else:
-                failed += 1
-
-            if delay > 0 and idx < len(filtered_posts):
-                if interruptible_sleep(delay):
+    with requests.Session() as session:
+        if cookie_file and os.path.isfile(cookie_file):
+            cj = load_cookie_jar(cookie_file)
+            if cj:
+                session.cookies.update(cj)
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            for idx, post in enumerate(filtered_posts, 1):
+                if check_cancel_requested():
                     break
+                console.print(f"[bold cyan][{idx}/{len(filtered_posts)}] Processing Reddit Post:[/bold cyan] {post.get('title')}")
+                res = process_reddit_post(
+                    post, output_dir, ydl, session, archive_path, archive_set,
+                    mode=mode, video_quality=video_quality,
+                    audio_format=audio_format, audio_quality=audio_quality
+                )
+                if res == RESULT_DOWNLOADED:
+                    successful += 1
+                elif res == RESULT_SKIPPED:
+                    skipped += 1
+                else:
+                    failed += 1
+
+                if delay > 0 and idx < len(filtered_posts):
+                    if interruptible_sleep(delay):
+                        break
 
     print_summary_table(len(filtered_posts), successful, skipped, failed, output_dir)

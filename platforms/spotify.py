@@ -20,7 +20,7 @@ from core.archive import (
     tag_audio_metadata,
 )
 from core.naming import DEFAULT_FILENAME_TEMPLATE, render_direct_filename, validate_template
-from core.ytdl_format import apply_resilient_ytdl_defaults
+from core.ytdl_format import apply_resilient_ytdl_defaults, merge_extra_postprocessors
 from ui.theme import FFMPEG_EXE, console
 
 
@@ -213,11 +213,11 @@ def _download_single_spotify_audio(
 
     sub_opts["format"] = "bestaudio/best"
     sub_opts["outtmpl"] = os.path.join(output_dir, f"{base_name}.%(ext)s")
-    sub_opts["postprocessors"] = [{
+    sub_opts["postprocessors"] = merge_extra_postprocessors([{
         "key": "FFmpegExtractAudio",
         "preferredcodec": audio_format if audio_format in ("mp3", "m4a", "flac", "wav", "opus") else "mp3",
         "preferredquality": audio_quality if audio_quality in ("320", "256", "192", "128", "64") else "320",
-    }]
+    }], ydl.params)
     sub_opts["quiet"] = True
     sub_opts["no_warnings"] = True
     apply_resilient_ytdl_defaults(sub_opts)
@@ -371,7 +371,7 @@ def download_spotify_playlist(
     audio_quality: str = "320",
     delay: float = 2.0,
     smart_filters: dict = None,
-    embed_metadata: bool = True
+    embed_metadata: bool | None = None
 ) -> int:
     """Download full Spotify playlist, album, show, or artist collection."""
     from features.downloader import download_urls

@@ -205,7 +205,7 @@ def unified_saved_posts_menu():
             out_dir = resolve_output_dir()
             if not out_dir:
                 continue
-            mode, quality, af, aq = resolve_quality_settings()
+            mode, quality, af, aq = resolve_quality_settings(mode_override="audio")
             filters = prompt_smart_filters()
             embed_meta = resolve_embed_metadata()
             download_soundcloud_liked_tracks(
@@ -460,7 +460,7 @@ def unified_saved_posts_menu():
                 out_dir = resolve_output_dir()
                 if not out_dir:
                     continue
-                mode, quality, af, aq = resolve_quality_settings()
+                mode, quality, af, aq = resolve_quality_settings(mode_override="audio")
                 filters = prompt_smart_filters()
                 embed_meta = resolve_embed_metadata()
                 sp_c = resolve_cookie_file("spotify", required=False)

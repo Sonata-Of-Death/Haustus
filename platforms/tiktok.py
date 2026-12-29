@@ -28,8 +28,9 @@ from core.naming import resolve_handler_outtmpl
 from core.ytdl_format import (
     apply_resilient_ytdl_defaults,
     get_ydl_format,
+    merge_extra_postprocessors,
 )
-from platforms.base import resolve_collection_target_dir, run_collection_inventory
+from platforms.base import resolve_collection_target_dir, resolve_creator_target_dir, run_collection_inventory
 from ui.components import ask_input
 from ui.theme import console
 
@@ -108,6 +109,8 @@ def process_tiktok_post(
     prog_cb = (ydl.params.get("progress_hooks") or [None])[0]
 
     embed_meta = ydl.params.get("_embed_metadata", True)
+    audio_lang = ydl.params.get("_audio_lang")
+    output_dir = resolve_creator_target_dir(output_dir, uploader, ydl.params)
     clean_title = sanitize_filename(title, max_len=140) if title else (post_id or "tiktok_audio")
     if mode == "audio":
         if data and images and isinstance(images, list) and len(images) > 0:
@@ -142,7 +145,8 @@ def process_tiktok_post(
         sub_opts.pop("cookiesfrombrowser", None)
         if ydl.cookiejar:
             sub_opts["cookiejar"] = ydl.cookiejar
-        fmt_str, pps = get_ydl_format(mode="audio", audio_format=audio_format, audio_quality=audio_quality, embed_metadata=embed_meta)
+        fmt_str, pps = get_ydl_format(mode="audio", audio_format=audio_format, audio_quality=audio_quality, embed_metadata=embed_meta, audio_lang=audio_lang)
+        pps = merge_extra_postprocessors(pps, ydl.params)
         sub_opts["format"] = fmt_str
         sub_opts["postprocessors"] = pps
         if embed_meta:
@@ -223,7 +227,8 @@ def process_tiktok_post(
         sub_opts.pop("cookiesfrombrowser", None)
         if ydl.cookiejar:
             sub_opts["cookiejar"] = ydl.cookiejar
-        fmt_str, pps = get_ydl_format(mode="video", video_quality=video_quality, embed_metadata=embed_meta)
+        fmt_str, pps = get_ydl_format(mode="video", video_quality=video_quality, embed_metadata=embed_meta, audio_lang=audio_lang)
+        pps = merge_extra_postprocessors(pps, ydl.params)
         sub_opts["format"] = fmt_str
         if pps:
             sub_opts["postprocessors"] = pps
@@ -488,12 +493,12 @@ def download_tiktok_saved_posts(
             console.print("[bold red][-] Error: Failed to parse TikTok cookies.[/bold red]")
             return
 
-        session = requests.Session()
-        session.cookies.update(cj)
-        if proxy:
-            session.proxies = {"http": proxy, "https": proxy}
+        with requests.Session() as session:
+            session.cookies.update(cj)
+            if proxy:
+                session.proxies = {"http": proxy, "https": proxy}
 
-        saved_urls = fetch_tiktok_saved_videos_urls(session)
+            saved_urls = fetch_tiktok_saved_videos_urls(session)
         if not saved_urls:
             console.print("[bold yellow][!] No saved videos found on TikTok account or session expired.[/bold yellow]")
             console.print("[dim]Note: You can also provide your TikTok user_data.json data export file path.[/dim]")
@@ -640,12 +645,12 @@ def download_tiktok_reposted_videos(
         console.print("[bold red][-] Error: Failed to parse TikTok cookies.[/bold red]")
         return
 
-    session = requests.Session()
-    session.cookies.update(cj)
-    if proxy:
-        session.proxies = {"http": proxy, "https": proxy}
+    with requests.Session() as session:
+        session.cookies.update(cj)
+        if proxy:
+            session.proxies = {"http": proxy, "https": proxy}
 
-    reposted_urls = fetch_tiktok_reposted_videos_urls(session)
+        reposted_urls = fetch_tiktok_reposted_videos_urls(session)
     if not reposted_urls:
         console.print("[bold yellow][!] No reposted videos found on TikTok account or session expired.[/bold yellow]")
         return

@@ -24,6 +24,7 @@ from core.naming import resolve_handler_outtmpl
 from core.ytdl_format import (
     apply_resilient_ytdl_defaults,
     get_ydl_format,
+    merge_extra_postprocessors,
 )
 from ui.theme import console
 
@@ -112,8 +113,10 @@ def process_threads_item(
         has_video = any(f.get("url") and f.get("vcodec") != "none" for f in formats)
 
         if has_video:
+            audio_lang = ydl.params.get("_audio_lang")
             if mode == "audio":
-                fmt_str, pps = get_ydl_format(mode="audio", audio_format=audio_format, audio_quality=audio_quality, embed_metadata=embed_meta)
+                fmt_str, pps = get_ydl_format(mode="audio", audio_format=audio_format, audio_quality=audio_quality, embed_metadata=embed_meta, audio_lang=audio_lang)
+                pps = merge_extra_postprocessors(pps, ydl.params)
                 sub_opts["format"] = fmt_str
                 sub_opts["postprocessors"] = pps
                 if embed_meta:
@@ -127,7 +130,8 @@ def process_threads_item(
                 )
                 console.print(f"[bold magenta]  [AUDIO] Downloading Threads video audio ({audio_format.upper()} @ {audio_quality}k)...[/bold magenta]")
             else:
-                fmt_str, pps = get_ydl_format(mode="video", video_quality=video_quality, embed_metadata=embed_meta)
+                fmt_str, pps = get_ydl_format(mode="video", video_quality=video_quality, embed_metadata=embed_meta, audio_lang=audio_lang)
+                pps = merge_extra_postprocessors(pps, ydl.params)
                 sub_opts["format"] = fmt_str
                 if pps:
                     sub_opts["postprocessors"] = pps

@@ -26,6 +26,7 @@ from core.naming import resolve_handler_outtmpl
 from core.ytdl_format import (
     apply_resilient_ytdl_defaults,
     get_ydl_format,
+    merge_extra_postprocessors,
 )
 from platforms.base import (
     filter_playlist_items,
@@ -62,7 +63,9 @@ def process_soundcloud_item(
         sub_opts["cookiejar"] = ydl.cookiejar
 
     embed_meta = ydl.params.get("_embed_metadata", True)
-    fmt_str, pps = get_ydl_format(mode="audio", audio_format=audio_format, audio_quality=audio_quality, embed_metadata=embed_meta)
+    audio_lang = ydl.params.get("_audio_lang")
+    fmt_str, pps = get_ydl_format(mode="audio", audio_format=audio_format, audio_quality=audio_quality, embed_metadata=embed_meta, audio_lang=audio_lang)
+    pps = merge_extra_postprocessors(pps, ydl.params)
     sub_opts["format"] = fmt_str
     sub_opts["postprocessors"] = pps
     if embed_meta:
@@ -137,7 +140,7 @@ def download_soundcloud_liked_tracks(
     audio_format: str = "mp3",
     audio_quality: str = "320",
     smart_filters: dict = None,
-    embed_metadata: bool = True
+    embed_metadata: bool | None = None
 ):
     """Download SoundCloud liked tracks."""
     from features.downloader import download_urls
