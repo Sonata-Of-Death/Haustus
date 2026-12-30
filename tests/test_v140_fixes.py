@@ -191,6 +191,142 @@ class TestPersistentConfigAndSettings(unittest.TestCase):
             self.assertEqual(cfg.get_default_video_quality(), "1440")
             self.assertEqual(cfg.get_default_workers(), 3)
 
+    def test_readonly_load_does_not_create_state_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_cfg = os.path.join(tmp, "state", "config.json")
+            empty_cwd = os.path.join(tmp, "empty_cwd")
+            os.makedirs(empty_cwd, exist_ok=True)
+            old_cwd = os.getcwd()
+            os.chdir(empty_cwd)
+            try:
+                with mock.patch.object(core_config, "get_default_config_path", return_value=state_cfg):
+                    cfg = core_config.ConfigManager()
+            finally:
+                os.chdir(old_cwd)
+            self.assertIsNone(cfg.get_default_mode())
+            self.assertFalse(os.path.exists(state_cfg))
+
+    def test_migration_after_running_from_other_folder_first(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_cfg = os.path.join(tmp, "state", "config.json")
+            cwd_old = os.path.join(tmp, "cwd_old")
+            cwd_other = os.path.join(tmp, "cwd_other")
+            out_dir = os.path.join(tmp, "downloads")
+            os.makedirs(cwd_old, exist_ok=True)
+            os.makedirs(cwd_other, exist_ok=True)
+            legacy_data = {
+                "default_output_dir": out_dir,
+                "output_dirs": [out_dir],
+                "default_mode": "audio",
+                "default_speed_limit": "5M",
+                "cookies": {
+                    "instagram": {
+                        "profiles": [{"name": "acct", "data": "sessionid=abc123"}],
+                        "default": "acct",
+                    }
+                },
+            }
+            with open(os.path.join(cwd_old, "config.json"), "w", encoding="utf-8") as f:
+                json.dump(legacy_data, f)
+
+            old_cwd = os.getcwd()
+            try:
+                os.chdir(cwd_other)
+                with mock.patch.object(core_config, "get_default_config_path", return_value=state_cfg):
+                    cfg_first = core_config.ConfigManager()
+                self.assertFalse(os.path.exists(state_cfg))
+                self.assertIsNone(cfg_first.get_default_mode())
+
+                os.chdir(cwd_old)
+                with mock.patch.object(core_config, "get_default_config_path", return_value=state_cfg):
+                    cfg_migrated = core_config.ConfigManager()
+                self.assertTrue(os.path.isfile(state_cfg))
+                self.assertEqual(cfg_migrated.get_default_mode(), "audio")
+                self.assertEqual(cfg_migrated.get_default_speed_limit(), "5M")
+                self.assertEqual(cfg_migrated.get_default_output_dir(), os.path.abspath(out_dir))
+                self.assertEqual(len(cfg_migrated.get_cookie_profiles("instagram")), 1)
+
+                os.chdir(cwd_other)
+                with mock.patch.object(core_config, "get_default_config_path", return_value=state_cfg):
+                    cfg_after = core_config.ConfigManager()
+                self.assertEqual(cfg_after.get_default_mode(), "audio")
+                self.assertEqual(len(cfg_after.get_cookie_profiles("instagram")), 1)
+            finally:
+                os.chdir(old_cwd)
+
+    def test_migration_over_existing_untouched_default_state_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_cfg = os.path.join(tmp, "state", "config.json")
+            os.makedirs(os.path.dirname(state_cfg), exist_ok=True)
+            defaults = core_config.ConfigManager(os.path.join(tmp, "tmp_defaults.json"))._default_state()
+            with open(state_cfg, "w", encoding="utf-8") as f:
+                json.dump(defaults, f)
+
+            cwd_old = os.path.join(tmp, "cwd_old")
+            os.makedirs(cwd_old, exist_ok=True)
+            with open(os.path.join(cwd_old, "config.json"), "w", encoding="utf-8") as f:
+                json.dump(
+                    {
+                        "default_mode": "audio",
+                        "default_speed_limit": "7M",
+                        "cookies": {
+                            "instagram": {
+                                "profiles": [{"name": "legacy_ig", "data": "sessionid=xyz"}],
+                                "default": "legacy_ig",
+                            }
+                        },
+                    },
+                    f,
+                )
+
+            old_cwd = os.getcwd()
+            os.chdir(cwd_old)
+            try:
+                with mock.patch.object(core_config, "get_default_config_path", return_value=state_cfg):
+                    cfg = core_config.ConfigManager()
+            finally:
+                os.chdir(old_cwd)
+
+            self.assertEqual(cfg.get_default_mode(), "audio")
+            self.assertEqual(cfg.get_default_speed_limit(), "7M")
+            self.assertEqual(len(cfg.get_cookie_profiles("instagram")), 1)
+
+    def test_migration_never_overwrites_modified_state_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_cfg = os.path.join(tmp, "state", "config.json")
+            os.makedirs(os.path.dirname(state_cfg), exist_ok=True)
+            with open(state_cfg, "w", encoding="utf-8") as f:
+                json.dump({"default_mode": "video", "default_speed_limit": "2M"}, f)
+
+            cwd_old = os.path.join(tmp, "cwd_old")
+            os.makedirs(cwd_old, exist_ok=True)
+            with open(os.path.join(cwd_old, "config.json"), "w", encoding="utf-8") as f:
+                json.dump(
+                    {
+                        "default_mode": "audio",
+                        "default_speed_limit": "9M",
+                        "cookies": {
+                            "instagram": {
+                                "profiles": [{"name": "legacy_ig", "data": "sessionid=xyz"}],
+                                "default": "legacy_ig",
+                            }
+                        },
+                    },
+                    f,
+                )
+
+            old_cwd = os.getcwd()
+            os.chdir(cwd_old)
+            try:
+                with mock.patch.object(core_config, "get_default_config_path", return_value=state_cfg):
+                    cfg = core_config.ConfigManager()
+            finally:
+                os.chdir(old_cwd)
+
+            self.assertEqual(cfg.get_default_mode(), "video")
+            self.assertEqual(cfg.get_default_speed_limit(), "2M")
+            self.assertEqual(len(cfg.get_cookie_profiles("instagram")), 0)
+
     def test_cli_speed_limit_does_not_mutate_config_and_respects_defaults(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = core_config.ConfigManager(os.path.join(tmp, "cfg.json"))
