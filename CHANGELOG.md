@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.1] - 2026-12-30
+
+### Fixed
+- **Legacy `config.json` migration (`core/config.py`):** Stopped `ConfigManager` from writing a blank default `state/config.json` on read-only initialization, and allowed migrating a legacy working-directory `config.json` when the existing `state/config.json` still contains untouched defaults (such as after running `v1.4.0` from another directory). User-modified state files are never overwritten.
+
 ## [1.4.0] - 2026-12-29
 
 ### Added
