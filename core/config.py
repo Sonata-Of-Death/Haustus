@@ -78,19 +78,63 @@ class ConfigManager:
 
     def __init__(self, config_path: Optional[str] = None):
         if config_path is None:
-            default_path = get_default_config_path()
+            default_path = os.path.abspath(get_default_config_path())
             legacy_cwd_path = os.path.abspath(DEFAULT_CONFIG_FILE)
-            if not os.path.isfile(default_path) and os.path.isfile(legacy_cwd_path):
-                try:
-                    os.makedirs(os.path.dirname(default_path), exist_ok=True)
-                    shutil.copy2(legacy_cwd_path, default_path)
-                except OSError:
-                    logger.debug("Suppressed error migrating legacy config.json", exc_info=True)
-            self.config_path = os.path.abspath(default_path)
+            if legacy_cwd_path != default_path and os.path.isfile(legacy_cwd_path):
+                state_exists = os.path.isfile(default_path)
+                can_migrate = (not state_exists) or self._is_untouched_default_state(default_path)
+                if can_migrate and (
+                    not state_exists or not self._is_untouched_default_state(legacy_cwd_path)
+                ):
+                    try:
+                        os.makedirs(os.path.dirname(default_path), exist_ok=True)
+                        shutil.copy2(legacy_cwd_path, default_path)
+                    except OSError:
+                        logger.debug("Suppressed error migrating legacy config.json", exc_info=True)
+            self.config_path = default_path
         else:
             self.config_path = os.path.abspath(config_path)
         self.data: Dict[str, Any] = self._load()
         self._migrate_legacy_txt_files()
+
+    def _normalize_state_for_compare(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """Merge raw config over defaults and normalize path fields for equality checks."""
+        normalized = copy.deepcopy(self._default_state())
+        for k, v in data.items():
+            if k not in normalized:
+                normalized[k] = copy.deepcopy(v)
+            elif isinstance(normalized[k], dict) and isinstance(v, dict):
+                merged = copy.deepcopy(normalized[k])
+                for sub_k, sub_v in v.items():
+                    merged[sub_k] = copy.deepcopy(sub_v)
+                normalized[k] = merged
+            else:
+                normalized[k] = copy.deepcopy(v)
+        def_dir = normalized.get("default_output_dir")
+        if isinstance(def_dir, str) and def_dir:
+            normalized["default_output_dir"] = os.path.abspath(def_dir)
+        out_dirs = normalized.get("output_dirs")
+        if isinstance(out_dirs, list):
+            normalized["output_dirs"] = [
+                os.path.abspath(d) if isinstance(d, str) and d else d for d in out_dirs
+            ]
+        return normalized
+
+    def _is_untouched_default_state(self, path: str) -> bool:
+        """Return True only when path is readable JSON matching untouched defaults."""
+        if not os.path.isfile(path):
+            return False
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+        except (IOError, OSError, json.JSONDecodeError):
+            logger.debug("Suppressed error inspecting config state at %s", path, exc_info=True)
+            return False
+        if not isinstance(raw, dict):
+            return False
+        return self._normalize_state_for_compare(raw) == self._normalize_state_for_compare(
+            self._default_state()
+        )
 
     def _default_state(self) -> Dict[str, Any]:
         default_dir = get_default_desktop_dir()
@@ -224,14 +268,15 @@ class ConfigManager:
                 return data
             except (IOError, OSError, json.JSONDecodeError):
                 logger.debug("Suppressed error in _load", exc_info=True)
-        state = self._default_state()
-        self.save(state)
-        return state
+        return self._default_state()
 
     def save(self, data: Optional[Dict[str, Any]] = None):
         if data is not None:
             self.data = data
         try:
+            parent = os.path.dirname(self.config_path)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
             save_data = copy.deepcopy(self.data)
             for plat in save_data.get("cookies", {}).values():
                 if isinstance(plat, dict) and "profiles" in plat:
