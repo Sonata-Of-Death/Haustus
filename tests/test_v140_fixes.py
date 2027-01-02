@@ -677,5 +677,126 @@ class TestDoctorBundleAndAlwaysOnLogging(unittest.TestCase):
                         pass
 
 
+class TestDuplicateCookieJarSafety(unittest.TestCase):
+    def _build_duplicate_cookie_session(self, tmp: str):
+        import requests
+
+        from core.cookies import load_cookie_jar
+
+        cookie_path = os.path.join(tmp, "dup_cookies.txt")
+        lines = [
+            "# Netscape HTTP Cookie File",
+            ".threads.net\tTRUE\t/\tTRUE\t2147483647\tds_user_id\t999000111",
+            ".threads.net\tTRUE\t/\tTRUE\t2147483647\tcsrftoken\tthreads_csrf_tok",
+            ".instagram.com\tTRUE\t/api/\tTRUE\t2147483647\tds_user_id\t222333444",
+            ".instagram.com\tTRUE\t/\tTRUE\t2147483647\tds_user_id\t555666777",
+            "www.instagram.com\tFALSE\t/\tTRUE\t2147483647\tcsrftoken\tig_csrf_root",
+            ".instagram.com\tTRUE\t/accounts/\tTRUE\t2147483647\tcsrftoken\tig_csrf_sub",
+            ".instagram.com\tTRUE\t/\tTRUE\t2147483647\tsessionid\tig_session_dummy",
+        ]
+        with open(cookie_path, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+        cj = load_cookie_jar(cookie_path)
+        self.assertIsNotNone(cj)
+        assert cj is not None
+        session = requests.Session()
+        session.cookies.update(cj)
+        return session
+
+    def test_get_cookie_value_resolves_duplicate_domains_without_conflict(self):
+        from requests.cookies import CookieConflictError
+
+        from core.cookies import get_cookie_value
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with self._build_duplicate_cookie_session(tmp) as session:
+                with self.assertRaises(CookieConflictError):
+                    session.cookies.get("ds_user_id")
+                self.assertEqual(
+                    get_cookie_value(session.cookies, "ds_user_id", "instagram.com"),
+                    "555666777",
+                )
+                self.assertEqual(
+                    get_cookie_value(session.cookies, "csrftoken", "instagram.com"),
+                    "ig_csrf_root",
+                )
+                self.assertEqual(
+                    get_cookie_value(session.cookies, "ds_user_id", "threads.net"),
+                    "999000111",
+                )
+                self.assertIsNone(get_cookie_value(session.cookies, "nonexistent", "instagram.com"))
+                self.assertEqual(get_cookie_value({"ds_user_id": "dict_uid"}, "ds_user_id"), "dict_uid")
+                self.assertIsNone(get_cookie_value(None, "ds_user_id"))
+
+    def test_instagram_reposts_saved_and_stories_headers_handle_duplicate_cookies(self):
+        from platforms import instagram as platforms_ig
+        from platforms import instagram_stories as platforms_igs
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with self._build_duplicate_cookie_session(tmp) as session:
+                headers = platforms_igs._ig_api_headers(session)
+                self.assertEqual(headers.get("X-CSRFToken"), "ig_csrf_root")
+
+                fake_resp = mock.MagicMock(status_code=200)
+                fake_resp.json.return_value = {
+                    "items": [{"media": {"code": "DUPCODE123"}}],
+                    "more_available": False,
+                }
+                with mock.patch.object(session, "get", return_value=fake_resp) as mock_get:
+                    reposts = platforms_ig.fetch_instagram_reposted_posts_urls(session)
+                self.assertEqual(reposts, ["https://www.instagram.com/p/DUPCODE123/"])
+                self.assertIn("/555666777/reposts/", mock_get.call_args.args[0])
+                self.assertEqual(mock_get.call_args.kwargs["headers"].get("X-CSRFToken"), "ig_csrf_root")
+
+                with mock.patch.object(session, "get", return_value=fake_resp) as mock_saved_get:
+                    saved = platforms_ig.fetch_instagram_saved_posts_urls(session)
+                self.assertEqual(saved, ["https://www.instagram.com/p/DUPCODE123/"])
+                self.assertEqual(mock_saved_get.call_args.kwargs["headers"].get("X-CSRFToken"), "ig_csrf_root")
+
+    def test_split_chapters_paths_route_to_target_output_dir(self):
+        import yt_dlp
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = os.path.join(tmp, "chapter_out")
+            os.makedirs(out_dir, exist_ok=True)
+            cfg = core_config.ConfigManager(os.path.join(tmp, "cfg.json"))
+            with mock.patch.object(dl_worker, "config_mgr", cfg):
+                opts, _ = dl_worker.build_ydl_options(
+                    cleaned_urls=["https://youtu.be/b_dcbA51xis"],
+                    abs_output_dir=out_dir,
+                    initial_plat="youtube",
+                    organize_mode="flat",
+                    mode="video",
+                    video_quality="best",
+                    audio_format="mp3",
+                    audio_quality="192",
+                    embed_metadata=True,
+                    sponsorblock=None,
+                    clip_range=None,
+                    subtitles=False,
+                    smart_filters=None,
+                    proxy=None,
+                    use_aria2=False,
+                    cookie_file=None,
+                    browser=None,
+                    ydl_logger=mock.MagicMock(),
+                    progress_hook=lambda d: None,
+                    postprocessor_hook=lambda d: None,
+                    finished_collector=lambda d: None,
+                    verbose=False,
+                    split_chapters=True,
+                )
+            self.assertEqual(opts["paths"]["chapter"], out_dir)
+            self.assertEqual(opts["paths"]["home"], out_dir)
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                pp = yt_dlp.postprocessor.FFmpegSplitChaptersPP(ydl)
+                dest = pp._prepare_filename(
+                    1,
+                    {"start_time": 0, "end_time": 2, "title": "Intro"},
+                    {"title": "Demo", "id": "abc", "ext": "mp4"},
+                )
+            self.assertEqual(os.path.dirname(os.path.abspath(dest)), os.path.abspath(out_dir))
+
+
 if __name__ == "__main__":
     unittest.main()
