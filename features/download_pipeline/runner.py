@@ -235,6 +235,11 @@ def _run_parallel_batch(
                 speed_limit=speed_limit,
                 ffmpeg_progress_cb=lambda pct, spd, eta, lbl: dashboard.update_slot_merge_progress(worker_id, pct, spd, eta, lbl),
             )
+            w_opts["paths"] = {
+                "home": abs_item_output_dir,
+                "temp": abs_item_output_dir,
+                "chapter": abs_item_output_dir,
+            }
 
             _acquire_domain_limiter(limiters, url)
             item_prefetch = prefetched_info.get(url) if prefetched_info else None
@@ -437,7 +442,7 @@ def download_urls(
         console.print(f"[dim][WORKERS] Parallel mode active: {active_workers} concurrent worker(s)[/dim]")
 
     if mode == "audio":
-        console.print(f"[bold magenta][AUDIO] Mode:[/bold magenta] Audio Only ([bold cyan]{audio_format.upper()} @ {audio_quality}k[/bold cyan])")
+        console.print(f"[bold magenta][AUDIO] Mode:[/bold magenta] Audio Only ([bold cyan]{format_audio_quality_label(audio_format, audio_quality)}[/bold cyan])")
     elif video_quality and video_quality != "best":
         console.print(f"[bold green][VIDEO] Mode:[/bold green] Video ([bold cyan]{video_quality}p max cap[/bold cyan])")
     else:
@@ -623,6 +628,11 @@ def download_urls(
                                 ydl.params["outtmpl"]["default"] = tmpl
                             else:
                                 ydl.params["outtmpl"] = tmpl
+                            ydl.params["paths"] = {
+                                "home": abs_item_output_dir,
+                                "temp": abs_item_output_dir,
+                                "chapter": abs_item_output_dir,
+                            }
                     else:
                         item_output_dir = output_dir
                         abs_item_output_dir = abs_output_dir

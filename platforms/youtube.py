@@ -432,6 +432,7 @@ def process_youtube_url(
                     playlist_index=p_idx,
                     quality_hint=audio_quality if mode == "audio" else video_quality,
                 )
+                sub_opts["paths"] = {"home": playlist_dir, "temp": playlist_dir, "chapter": playlist_dir}
                 fmt_str, pps = get_ydl_format(
                     mode=mode,
                     video_quality=video_quality,
@@ -523,6 +524,7 @@ def process_youtube_url(
                 default_yt_tmpl,
                 quality_hint=audio_quality if mode == "audio" else video_quality,
             )
+            sub_opts["paths"] = {"home": target_dir, "temp": target_dir, "chapter": target_dir}
             fmt_str, pps = get_ydl_format(
                 mode=mode,
                 video_quality=video_quality,

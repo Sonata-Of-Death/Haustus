@@ -103,7 +103,7 @@ def build_ydl_options(
             filename_template=active_tpl,
             quality_hint=audio_quality if mode == "audio" else video_quality,
         ),
-        "paths": {"temp": abs_output_dir},
+        "paths": {"home": abs_output_dir, "temp": abs_output_dir, "chapter": abs_output_dir},
         "http_headers": {
             "User-Agent": (
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
