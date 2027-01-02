@@ -798,5 +798,171 @@ class TestDuplicateCookieJarSafety(unittest.TestCase):
             self.assertEqual(os.path.dirname(os.path.abspath(dest)), os.path.abspath(out_dir))
 
 
+class TestTuiResizeNoDuplication(unittest.TestCase):
+    def test_clamp_rendered_frame_prevents_vertical_overflow(self):
+        raw = "\n".join(f"line-{i}" for i in range(40)) + "\n\n"
+        clamped, count = ui_theme.clamp_rendered_frame(raw, 12)
+        self.assertEqual(count, 12)
+        self.assertFalse(clamped.endswith("\n"))
+        self.assertTrue(clamped.endswith("\033[0m"))
+        self.assertEqual(len(clamped.splitlines()), 12)
+
+        short, short_count = ui_theme.clamp_rendered_frame("a\nb\n", 10)
+        self.assertEqual(short, "a\nb")
+        self.assertEqual(short_count, 2)
+
+        empty, empty_count = ui_theme.clamp_rendered_frame("\n\n", 10)
+        self.assertEqual(empty, "")
+        self.assertEqual(empty_count, 0)
+
+    def test_select_menu_fullscreen_uses_alt_screen_and_redraws_on_resize(self):
+        import ui.components as ui_components
+
+        items = [
+            ui_components.MenuItem("1", "Option One", "First", value="one"),
+            ui_components.MenuItem("2", "Option Two", "Second", value="two"),
+        ]
+        buf = io.StringIO()
+        buf.isatty = lambda: True  # type: ignore[method-assign]
+        fake_in = io.StringIO()
+        fake_in.isatty = lambda: True  # type: ignore[method-assign]
+        sizes = iter([(100, 30), (100, 30), (70, 20), (70, 20)])
+        waits = iter(["resize", "enter"])
+
+        with mock.patch("sys.stdout", buf), \
+             mock.patch("sys.stdin", fake_in), \
+             mock.patch("ui.components.get_terminal_size_tuple", side_effect=lambda: next(sizes, (70, 20))), \
+             mock.patch("ui.components._wait_key_or_resize", side_effect=waits):
+            picked = ui_components.select_menu("TEST", items, breadcrumb="Test", fullscreen=True)
+
+        self.assertEqual(picked, "one")
+        out = buf.getvalue()
+        self.assertIn("\033[?1049h", out)
+        self.assertIn("\033[?1049l", out)
+        self.assertIn("\033[?2026h", out)
+        self.assertIn("\033[?2026l", out)
+        self.assertGreaterEqual(out.count("\033[2J\033[H"), 2)
+
+    def test_select_menu_scrolls_long_menu_within_short_terminal(self):
+        import ui.components as ui_components
+
+        items = [
+            ui_components.MenuItem(str(i), f"Action {i}", f"Desc {i}", group="GROUP A" if i <= 8 else "GROUP B", value=i)
+            for i in range(1, 17)
+        ]
+        buf = io.StringIO()
+        buf.isatty = lambda: True  # type: ignore[method-assign]
+        fake_in = io.StringIO()
+        fake_in.isatty = lambda: True  # type: ignore[method-assign]
+
+        with mock.patch("sys.stdout", buf), \
+             mock.patch("sys.stdin", fake_in), \
+             mock.patch("ui.components.get_terminal_size_tuple", return_value=(100, 18)), \
+             mock.patch("ui.components._wait_key_or_resize", side_effect=["end", "enter"]):
+            picked = ui_components.select_menu(
+                "MAIN",
+                items,
+                breadcrumb="Main Menu",
+                banner=lambda: "BANNER\nLINE2\nLINE3\nLINE4\nLINE5\nLINE6",
+            )
+
+        self.assertEqual(picked, 16)
+        out = buf.getvalue()
+        self.assertIn("v more below", out)
+        self.assertIn("^ more above", out)
+
+    def test_live_dashboard_clamps_frame_and_clears_on_resize(self):
+        from rich.console import Console
+
+        from ui.live_dashboard import RichLiveDownloadDashboard
+
+        buf = io.StringIO()
+        buf.isatty = lambda: True  # type: ignore[method-assign]
+        c = Console(file=buf, width=90, height=18, force_terminal=True)
+        dash = RichLiveDownloadDashboard(c)
+        dash.init_queue([f"https://youtu.be/v{i}" for i in range(8)])
+        dash.start_item(1, title="Test Video", platform="YouTube", mode="VIDEO", quality="1080")
+        dash._alt_screen = True
+
+        with mock.patch("sys.stdout", buf), \
+             mock.patch("ui.live_dashboard.controller.get_terminal_size_tuple", return_value=(90, 18)):
+            dash.refresh(force=True)
+        with mock.patch("sys.stdout", buf), \
+             mock.patch("ui.live_dashboard.controller.get_terminal_size_tuple", return_value=(72, 16)):
+            dash.refresh(force=True)
+
+        out = buf.getvalue()
+        self.assertIn("\033[?2026h", out)
+        self.assertIn("\033[3J\033[2J\033[H", out)
+        self.assertLessEqual(dash._last_lines, 16)
+
+    def test_clipboard_watcher_uses_alt_screen(self):
+        from unittest.mock import MagicMock
+
+        from features import clipboard_watcher
+
+        captured_kwargs: dict = {}
+
+        class FakeLive:
+            def __init__(self, *args, **kwargs):
+                captured_kwargs.update(kwargs)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def update(self, *args):
+                pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = core_config.ConfigManager(os.path.join(tmp, "cfg.json"))
+            cfg.set_default_output_dir(tmp)
+            with mock.patch.object(clipboard_watcher, "config_mgr", cfg), \
+                 mock.patch.object(clipboard_watcher, "_run_prelaunch_check", return_value=True), \
+                 mock.patch.object(clipboard_watcher, "read_clipboard_text", return_value=""), \
+                 mock.patch.object(clipboard_watcher, "_poll_key_nonblocking", return_value="q"), \
+                 mock.patch.object(clipboard_watcher, "Live", FakeLive), \
+                 mock.patch("sys.stdin", MagicMock(isatty=lambda: False)):
+                clipboard_watcher.run_clipboard_watcher()
+
+        self.assertTrue(captured_kwargs.get("screen"))
+
+    def test_settings_and_audio_quality_use_alt_screen(self):
+        from features.settings_menu import overview as settings_overview
+
+        buf_s = io.StringIO()
+        buf_s.isatty = lambda: True  # type: ignore[method-assign]
+        fake_in = io.StringIO()
+        fake_in.isatty = lambda: True  # type: ignore[method-assign]
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = core_config.ConfigManager(os.path.join(tmp, "cfg.json"))
+            with mock.patch("sys.stdout", buf_s), \
+                 mock.patch("sys.stdin", fake_in), \
+                 mock.patch("features.settings_menu.overview.get_terminal_size_tuple", return_value=(100, 30)), \
+                 mock.patch("features.settings_menu.overview._wait_key_or_resize", side_effect=["resize", "esc"]):
+                settings_overview.manage_configuration_menu(cfg)
+
+        out_s = buf_s.getvalue()
+        self.assertIn("\033[?1049h", out_s)
+        self.assertIn("\033[?1049l", out_s)
+        self.assertGreaterEqual(out_s.count("\033[2J\033[H"), 2)
+
+        buf_a = io.StringIO()
+        buf_a.isatty = lambda: True  # type: ignore[method-assign]
+        with mock.patch("sys.stdout", buf_a), \
+             mock.patch("sys.stdin", fake_in), \
+             mock.patch("ui.quality.get_terminal_size_tuple", return_value=(100, 26)), \
+             mock.patch("ui.quality._wait_key_or_resize", side_effect=["resize", "esc"]):
+            ui_quality.choose_audio_quality(allow_cancel=True)
+
+        out_a = buf_a.getvalue()
+        self.assertIn("\033[?1049h", out_a)
+        self.assertIn("\033[?1049l", out_a)
+        self.assertGreaterEqual(out_a.count("\033[2J\033[H"), 2)
+
+
+
 if __name__ == "__main__":
     unittest.main()
