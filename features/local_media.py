@@ -248,6 +248,7 @@ def run_local_media_tools_menu() -> None:
             items=items,
             breadcrumb="Main Menu  >  Local Media Tools",
             default_index=0,
+            fullscreen=True,
         )
         if pick in ("back", "cancel", "0", None):
             break

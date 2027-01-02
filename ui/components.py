@@ -22,15 +22,92 @@ from core.ui_bridge import register_ui_handlers
 from ui.theme import (
     BOX_STYLES,
     PLATFORMS_REGISTRY,
+    clamp_rendered_frame,
     config_mgr,
     console,
     drain_input_buffer,
     get_key,
     get_last_session_logs,
+    get_terminal_size_tuple,
     init_windows_terminal,
     normalize_hotkey_char,
     render_screen,
+    wait_for_key_or_resize,
 )
+from ui.theme import get_key as _theme_get_key
+
+
+def _wait_key_or_resize(last_size: tuple[int, int]) -> str:
+    """Return normalized keypress, or 'resize' when terminal dimensions change."""
+    if get_key is _theme_get_key and sys.stdin.isatty():
+        if not wait_for_key_or_resize(last_size):
+            return "resize"
+    return normalize_hotkey_char(get_key())
+
+
+def _clear_inline_frame(last_lines: int, cur_height: int) -> None:
+    """Erase a previously drawn inline frame without touching earlier scrollback."""
+    if last_lines <= 0:
+        return
+    up = max(0, min(last_lines - 1, max(0, cur_height - 1)))
+    erase_seq = f"\033[{up}F\r\033[0J" if up > 0 else "\r\033[0J"
+    sys.stdout.write(erase_seq)
+    sys.stdout.flush()
+
+
+def _write_tui_frame(
+    rendered_text: str,
+    cur_size: tuple[int, int],
+    last_size: tuple[int, int],
+    last_lines: int,
+    alt_screen: bool,
+) -> int:
+    """Write a synchronized, height-clamped TUI frame to stdout and return line count."""
+    clamped, lines = clamp_rendered_frame(rendered_text, cur_size[1])
+    resized = last_lines > 0 and cur_size != last_size
+    if alt_screen:
+        prefix = "\033[2J\033[H" if (last_lines == 0 or resized) else "\033[H"
+        out_buf = f"\033[?2026h{prefix}{clamped}\033[0J\033[?2026l"
+    elif resized or (last_lines > 0 and lines >= cur_size[1]):
+        out_buf = f"\033[?2026h\033[3J\033[2J\033[H{clamped}\033[0J\033[?2026l"
+    elif last_lines > 0:
+        up = max(0, min(last_lines - 1, max(0, cur_size[1] - 1)))
+        move = f"\033[{up}F\r" if up > 0 else "\r"
+        out_buf = f"\033[?2026h{move}\033[0J{clamped}\033[?2026l"
+    else:
+        out_buf = f"\033[?2026h{clamped}\033[?2026l"
+    sys.stdout.write(out_buf)
+    sys.stdout.flush()
+    return lines
+
+
+def _slice_menu_rows(
+    menu_rows: list[tuple[int | None, Any]],
+    active_row_idx: int,
+    max_rows: int,
+) -> list[Any]:
+    """Slice menu rows into a viewport keeping the active row visible."""
+    if len(menu_rows) <= max_rows:
+        return [r for _, r in menu_rows]
+    if max_rows <= 2:
+        start = max(0, min(active_row_idx, len(menu_rows) - max_rows))
+        return [r for _, r in menu_rows[start : start + max_rows]]
+    inner = max_rows - 2
+    start = max(0, min(active_row_idx - inner // 2, len(menu_rows) - inner))
+    end = start + inner
+    has_above = start > 0
+    has_below = end < len(menu_rows)
+    if not has_above and has_below:
+        end = min(len(menu_rows), start + max_rows - 1)
+    elif has_above and not has_below:
+        start = max(0, end - (max_rows - 1))
+    out: list[Any] = []
+    if has_above:
+        out.append(Text("^ more above", style=f"dim {A7_MUTED}"))
+    out.extend(r for _, r in menu_rows[start:end])
+    if has_below:
+        out.append(Text("v more below", style=f"dim {A7_MUTED}"))
+    return out
 
 
 @dataclass
@@ -44,7 +121,7 @@ class MenuItem:
     value: Any = None
     extra: dict | None = None
 
-def show_help_overlay(breadcrumb: str = "Menu", last_lines: int = 0) -> int:
+def show_help_overlay(breadcrumb: str = "Menu", last_lines: int = 0, alt_screen: bool = False) -> int:
     """Display keyboard shortcuts help screen."""
     help_grid = Table.grid(expand=True, padding=(0, 2))
     help_grid.add_column(style="bold cyan", width=26)
@@ -70,32 +147,28 @@ def show_help_overlay(breadcrumb: str = "Menu", last_lines: int = 0) -> int:
         border_style=A7_SIGNAL,
         padding=(1, 2),
     )
-    screen = render_screen(
-        f"{breadcrumb}  >  Help",
-        help_panel,
-        "[Enter / Esc / H / ?] Close Help & Return to Menu",
-    )
 
-    with console.capture() as cap:
-        console.print(screen)
-
-    rendered_text = cap.get()
-    lines = rendered_text.count("\n")
-
-    if last_lines > 0:
-        out_buf = f"\033[{last_lines}F\033[0J" + rendered_text
-    else:
-        out_buf = rendered_text
-
-    sys.stdout.write(out_buf)
-    sys.stdout.flush()
-
+    last_size = get_terminal_size_tuple()
+    cur_lines = last_lines
     while True:
-        k = get_key()
+        cur_size = get_terminal_size_tuple()
+        screen = render_screen(
+            f"{breadcrumb}  >  Help",
+            help_panel,
+            "[Enter / Esc / H / ?] Close Help & Return to Menu",
+        )
+        with console.capture() as cap:
+            console.print(screen)
+        cur_lines = _write_tui_frame(cap.get(), cur_size, last_size, cur_lines, alt_screen=alt_screen)
+        last_size = cur_size
+
+        k = _wait_key_or_resize(last_size)
+        if k == "resize":
+            continue
         if k in ("enter", "space", "esc", "q", "Q", "h", "H", "?", "؟"):
             break
 
-    return lines
+    return cur_lines
 
 def select_menu(
     title: str,
@@ -107,6 +180,7 @@ def select_menu(
     allow_filter: bool = False,
     show_details: bool = True,
     banner: Any = None,
+    fullscreen: bool | None = None,
 ) -> Any:
     init_windows_terminal()
     if not items:
@@ -143,6 +217,8 @@ def select_menu(
     cur_idx = default_index if 0 <= default_index < len(items) else 0
     filter_query = ""
     last_lines = 0
+    last_size = get_terminal_size_tuple()
+    use_alt = (bool(fullscreen) if fullscreen is not None else True) and sys.stdout.isatty()
 
     if footer_keys is None:
         alpha_keys = sorted({it.key.upper() for it in items if len(it.key) == 1 and it.key.isalpha()})
@@ -156,7 +232,10 @@ def select_menu(
 
     try:
         drain_input_buffer()
-        sys.stdout.write("\033[?25l")
+        if use_alt:
+            sys.stdout.write("\033[?1049h\033[?25l\033[2J\033[H")
+        else:
+            sys.stdout.write("\033[?25l")
         sys.stdout.flush()
 
         while True:
@@ -170,30 +249,42 @@ def select_menu(
             if cur_idx >= len(visible_items):
                 cur_idx = max(0, len(visible_items) - 1)
 
-            w = console.width
+            cur_size = get_terminal_size_tuple()
+            w, cur_h = cur_size
             is_narrow = (w < 76)
             menu_w = max(34, (w - 4) // 2) if not is_narrow else (w - 2)
             det_w = max(34, w - menu_w - 4) if not is_narrow else (w - 2)
 
-            menu_table = Table.grid(expand=True, padding=(0, 0))
-            menu_table.add_column(ratio=1)
-
+            menu_rows: list[tuple[int | None, Any]] = []
+            active_row_idx = 0
             cur_grp = None
             for i, it in enumerate(visible_items):
                 if it.group and it.group != cur_grp:
                     cur_grp = it.group
                     if i > 0:
-                        menu_table.add_row("")
-                    menu_table.add_row(Text(cur_grp, style="bold cyan"))
+                        menu_rows.append((None, ""))
+                    menu_rows.append((None, Text(cur_grp, style="bold cyan")))
 
                 is_active = (i == cur_idx)
+                if is_active:
+                    active_row_idx = len(menu_rows)
                 ptr = "> " if is_active else "  "
                 row_text = Text()
                 k_style = f"bold {A7_OK}" if is_active else (f"bold {A7_DANGER}" if it.danger else f"dim {A7_MUTED}")
                 lbl_style = f"bold {A7_TEXT}" if is_active else (f"dim {A7_DANGER}" if it.danger else (f"dim {A7_MUTED}" if it.disabled else f"{A7_TEXT}"))
                 row_text.append(f"{ptr}{it.key:>2}  ", style=k_style)
                 row_text.append(it.label, style=lbl_style)
-                menu_table.add_row(row_text)
+                menu_rows.append((i, row_text))
+
+            active_it = visible_items[cur_idx] if visible_items else None
+            show_banner = bool(banner) and cur_h >= 24
+            reserved_rows = 8 + (8 if show_banner else 0) + (3 if (is_narrow and active_it) else 0)
+            max_menu_rows = max(4, cur_h - reserved_rows)
+
+            menu_table = Table.grid(expand=True, padding=(0, 0))
+            menu_table.add_column(ratio=1)
+            for row_renderable in _slice_menu_rows(menu_rows, active_row_idx, max_menu_rows):
+                menu_table.add_row(row_renderable)
 
             menu_panel = Panel(
                 menu_table,
@@ -204,7 +295,6 @@ def select_menu(
                 width=menu_w if not is_narrow else None
             )
 
-            active_it = visible_items[cur_idx] if visible_items else None
             if details_generator and active_it:
                 det_panel = details_generator(active_it)
                 if not is_narrow and isinstance(det_panel, Panel) and det_panel.width is None:
@@ -254,7 +344,7 @@ def select_menu(
             else:
                 body_grid = menu_panel
 
-            if banner:
+            if show_banner:
                 active_banner = banner() if callable(banner) else banner
                 outer_grid = Table.grid(expand=True)
                 outer_grid.add_column(ratio=1)
@@ -267,19 +357,12 @@ def select_menu(
             with console.capture() as cap:
                 console.print(screen)
 
-            rendered_text = cap.get()
-            lines = rendered_text.count("\n")
+            last_lines = _write_tui_frame(cap.get(), cur_size, last_size, last_lines, alt_screen=use_alt)
+            last_size = cur_size
 
-            if last_lines > 0:
-                out_buf = f"\033[{last_lines}F\033[0J" + rendered_text
-            else:
-                out_buf = rendered_text
-
-            sys.stdout.write(out_buf)
-            sys.stdout.flush()
-            last_lines = lines
-
-            key = normalize_hotkey_char(get_key())
+            key = _wait_key_or_resize(last_size)
+            if key == "resize":
+                continue
             if key == "up":
                 cur_idx = (cur_idx - 1) % len(visible_items)
             elif key == "down":
@@ -293,33 +376,30 @@ def select_menu(
             elif key == "pagedown":
                 cur_idx = min(len(visible_items) - 1, cur_idx + 5)
             elif key == "enter":
-                if last_lines > 0:
-                    sys.stdout.write(f"\033[{last_lines}F\033[0J")
-                    sys.stdout.flush()
                 return visible_items[cur_idx].value
             elif key == "esc":
                 if filter_query:
                     filter_query = ""
                     continue
-                if last_lines > 0:
-                    sys.stdout.write(f"\033[{last_lines}F\033[0J")
-                    sys.stdout.flush()
                 for it in visible_items:
                     if it.key.upper() in ("0", "Q") or str(it.value).lower() in ("0", "exit", "back", "cancel"):
                         return it.value
                 return "cancel"
             elif key in ("?", "؟", "h", "H") and not any(it.key.upper() == key.upper() for it in visible_items):
-                last_lines = show_help_overlay(breadcrumb, last_lines)
+                last_lines = show_help_overlay(breadcrumb, last_lines, alt_screen=use_alt)
                 continue
             elif key == "/" and (allow_filter or len(items) > 9):
-                if last_lines > 0:
-                    sys.stdout.write(f"\033[{last_lines}F\033[0J")
-                    sys.stdout.flush()
-                last_lines = 0
-                sys.stdout.write("\033[?25h")
+                if use_alt:
+                    sys.stdout.write("\033[2J\033[H\033[?25h")
+                else:
+                    _clear_inline_frame(last_lines, cur_size[1])
+                    sys.stdout.write("\033[?25h")
                 sys.stdout.flush()
+                last_lines = 0
                 q = ask_input("[bold cyan]Search / Filter options[/bold cyan]")
                 sys.stdout.write("\033[?25l")
+                if use_alt:
+                    sys.stdout.write("\033[2J\033[H")
                 sys.stdout.flush()
                 if q:
                     filter_query = q.strip()
@@ -335,9 +415,6 @@ def select_menu(
                         matched_item = it
                         break
                 if matched_item is not None:
-                    if last_lines > 0:
-                        sys.stdout.write(f"\033[{last_lines}F\033[0J")
-                        sys.stdout.flush()
                     return matched_item.value
                 # Handle navigation and quit keys.
                 if key in ("k", "w", "W"):
@@ -348,16 +425,18 @@ def select_menu(
                     if filter_query:
                         filter_query = ""
                         continue
-                    if last_lines > 0:
-                        sys.stdout.write(f"\033[{last_lines}F\033[0J")
-                        sys.stdout.flush()
                     for it in visible_items:
                         if it.key.upper() in ("0", "Q") or str(it.value).lower() in ("0", "exit", "back", "cancel"):
                             return it.value
                     return "cancel"
     finally:
-        sys.stdout.write("\033[?25h")
-        sys.stdout.flush()
+        if use_alt:
+            sys.stdout.write("\033[?1049l\033[?25h")
+            sys.stdout.flush()
+        else:
+            _clear_inline_frame(last_lines, last_size[1])
+            sys.stdout.write("\033[?25h")
+            sys.stdout.flush()
 
 def interactive_select(
     title: str,
@@ -411,22 +490,30 @@ def select_platform_grid(breadcrumb: str = "Settings  >  Cookies  >  Platform", 
 
     cur_idx = 0
     last_lines = 0
+    last_size = get_terminal_size_tuple()
+    use_alt = sys.stdout.isatty()
     footer_keys = "[Arrows] Move [Enter] Open [1-9/A/B] Jump [H/?] Help [Esc] Back"
 
     try:
-        sys.stdout.write("\033[?25l")
+        if use_alt:
+            sys.stdout.write("\033[?1049h\033[?25l\033[2J\033[H")
+        else:
+            sys.stdout.write("\033[?25l")
         sys.stdout.flush()
 
         while True:
-            grid = Table.grid(expand=True, padding=(0, 1))
-            grid.add_column(ratio=1)
-            grid.add_column(ratio=1)
-            grid.add_column(ratio=1)
+            cur_size = get_terminal_size_tuple()
+            cols = 3 if cur_size[0] >= 72 else (2 if cur_size[0] >= 46 else 1)
+            rows = (len(PLATFORMS_REGISTRY) + cols - 1) // cols
 
-            for r in range(4):
+            grid = Table.grid(expand=True, padding=(0, 1))
+            for _ in range(cols):
+                grid.add_column(ratio=1)
+
+            for r in range(rows):
                 row_cells: list[Any] = []
-                for c in range(3):
-                    idx = r * 3 + c
+                for c in range(cols):
+                    idx = r * cols + c
                     if idx < len(PLATFORMS_REGISTRY):
                         p = PLATFORMS_REGISTRY[idx]
                         is_active = (idx == cur_idx)
@@ -463,50 +550,39 @@ def select_platform_grid(breadcrumb: str = "Settings  >  Cookies  >  Platform", 
             with console.capture() as cap:
                 console.print(screen)
 
-            rendered_text = cap.get()
-            lines = rendered_text.count("\n")
+            last_lines = _write_tui_frame(cap.get(), cur_size, last_size, last_lines, alt_screen=use_alt)
+            last_size = cur_size
 
-            if last_lines > 0:
-                out_buf = f"\033[{last_lines}F\033[0J" + rendered_text
-            else:
-                out_buf = rendered_text
-
-            sys.stdout.write(out_buf)
-            sys.stdout.flush()
-            last_lines = lines
-
-            key = normalize_hotkey_char(get_key())
+            key = _wait_key_or_resize(last_size)
+            if key == "resize":
+                continue
             if key == "left":
                 cur_idx = (cur_idx - 1) % len(PLATFORMS_REGISTRY)
             elif key in ("right", "l", "d"):
                 cur_idx = (cur_idx + 1) % len(PLATFORMS_REGISTRY)
             elif key in ("up", "k", "w"):
-                cur_idx = (cur_idx - 3) % len(PLATFORMS_REGISTRY)
+                cur_idx = (cur_idx - cols) % len(PLATFORMS_REGISTRY)
             elif key in ("down", "j", "s"):
-                cur_idx = (cur_idx + 3) % len(PLATFORMS_REGISTRY)
+                cur_idx = (cur_idx + cols) % len(PLATFORMS_REGISTRY)
             elif key in ("?", "؟", "h", "H"):
-                last_lines = show_help_overlay(breadcrumb, last_lines)
+                last_lines = show_help_overlay(breadcrumb, last_lines, alt_screen=use_alt)
                 continue
             elif key == "enter":
-                if last_lines > 0:
-                    sys.stdout.write(f"\033[{last_lines}F\033[0J")
-                    sys.stdout.flush()
                 return PLATFORMS_REGISTRY[cur_idx]["id"]
             elif key in ("esc", "q", "Q"):
-                if last_lines > 0:
-                    sys.stdout.write(f"\033[{last_lines}F\033[0J")
-                    sys.stdout.flush()
                 return None
             else:
                 for p in PLATFORMS_REGISTRY:
                     if p["hotkey"].upper() == key.upper():
-                        if last_lines > 0:
-                            sys.stdout.write(f"\033[{last_lines}F\033[0J")
-                            sys.stdout.flush()
                         return p["id"]
     finally:
-        sys.stdout.write("\033[?25h")
-        sys.stdout.flush()
+        if use_alt:
+            sys.stdout.write("\033[?1049l\033[?25h")
+            sys.stdout.flush()
+        else:
+            _clear_inline_frame(last_lines, last_size[1])
+            sys.stdout.write("\033[?25h")
+            sys.stdout.flush()
 
 def interactive_confirm(question: str, default: bool = True) -> bool:
     """Prompt user with interactive yes/no dialog."""
@@ -519,6 +595,7 @@ def interactive_confirm(question: str, default: bool = True) -> bool:
 
     current = 0 if default else 1  # 0: Yes, 1: No
     last_lines = 0
+    last_size = get_terminal_size_tuple()
 
     try:
         drain_input_buffer()
@@ -526,6 +603,7 @@ def interactive_confirm(question: str, default: bool = True) -> bool:
         sys.stdout.flush()
 
         while True:
+            cur_size = get_terminal_size_tuple()
             t_dialog = Table.grid(expand=True, padding=(0, 2))
             t_dialog.add_column(ratio=1)
 
@@ -568,19 +646,12 @@ def interactive_confirm(question: str, default: bool = True) -> bool:
             with console.capture() as cap:
                 console.print(screen)
 
-            rendered_text = cap.get()
-            lines = rendered_text.count("\n")
+            last_lines = _write_tui_frame(cap.get(), cur_size, last_size, last_lines, alt_screen=False)
+            last_size = cur_size
 
-            if last_lines > 0:
-                out_buf = f"\033[{last_lines}F\033[0J" + rendered_text
-            else:
-                out_buf = rendered_text
-
-            sys.stdout.write(out_buf)
-            sys.stdout.flush()
-            last_lines = lines
-
-            key = normalize_hotkey_char(get_key())
+            key = _wait_key_or_resize(last_size)
+            if key == "resize":
+                continue
             if key in ("left", "right", "up", "down", "tab", "h", "l", "a", "d"):
                 current = 1 - current
             elif key in ("y", "Y"):
@@ -596,11 +667,8 @@ def interactive_confirm(question: str, default: bool = True) -> bool:
                 break
 
     finally:
+        _clear_inline_frame(last_lines, last_size[1])
         sys.stdout.write("\033[?25h")
-        sys.stdout.flush()
-
-    if last_lines > 0:
-        sys.stdout.write(f"\033[{last_lines}F\033[0J")
         sys.stdout.flush()
 
     res_str = "Yes" if current == 0 else "No"
@@ -668,15 +736,20 @@ def show_scrollable_logs(logs: list[tuple[str, str]], title: str = "SESSION LOGS
         return
 
     last_lines = 0
-    last_size = (console.width, console.height)
+    last_size = get_terminal_size_tuple()
+    use_alt = sys.stdout.isatty()
     view_offset: int | None = None
 
     try:
-        sys.stdout.write("\033[?25l")
+        if use_alt:
+            sys.stdout.write("\033[?1049h\033[?25l\033[2J\033[H")
+        else:
+            sys.stdout.write("\033[?25l")
         sys.stdout.flush()
 
         while True:
-            w, h = console.width, console.height
+            cur_size = get_terminal_size_tuple()
+            w, h = cur_size
             page_size = max(5, min(24, h - 10))
             max_top = max(0, len(logs) - page_size)
             view_offset = max_top if view_offset is None else max(0, min(max_top, view_offset))
@@ -685,22 +758,12 @@ def show_scrollable_logs(logs: list[tuple[str, str]], title: str = "SESSION LOGS
             with console.capture() as cap:
                 console.print(screen)
 
-            rendered_text = cap.get()
-            lines = rendered_text.count("\n")
+            last_lines = _write_tui_frame(cap.get(), cur_size, last_size, last_lines, alt_screen=use_alt)
+            last_size = cur_size
 
-            if (w, h) != last_size:
-                out_buf = "\033[2J\033[H" + rendered_text
-            elif last_lines > 0:
-                out_buf = f"\033[{last_lines}F\033[0J" + rendered_text
-            else:
-                out_buf = rendered_text
-
-            sys.stdout.write(out_buf)
-            sys.stdout.flush()
-            last_lines = lines
-            last_size = (w, h)
-
-            key = normalize_hotkey_char(get_key())
+            key = _wait_key_or_resize(last_size)
+            if key == "resize":
+                continue
             if key in ("up", "k", "K"):
                 view_offset = max(0, view_offset - 1)
             elif key in ("down", "j", "J"):
@@ -716,10 +779,13 @@ def show_scrollable_logs(logs: list[tuple[str, str]], title: str = "SESSION LOGS
             elif key in ("enter", "space", "esc", "q", "Q", "l", "L"):
                 break
     finally:
-        if last_lines > 0:
-            sys.stdout.write(f"\033[{last_lines}F\033[0J")
-        sys.stdout.write("\033[?25h")
-        sys.stdout.flush()
+        if use_alt:
+            sys.stdout.write("\033[?1049l\033[?25h")
+            sys.stdout.flush()
+        else:
+            _clear_inline_frame(last_lines, last_size[1])
+            sys.stdout.write("\033[?25h")
+            sys.stdout.flush()
 
 
 def pause_prompt(message: str = "Press [Enter] or [Esc] to return to main menu..."):

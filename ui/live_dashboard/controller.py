@@ -23,7 +23,7 @@ from ui.live_dashboard.models import (
     _classify_log_tag,
     _fmt_eta,
 )
-from ui.theme import set_last_session_logs
+from ui.theme import clamp_rendered_frame, get_terminal_size_tuple, set_last_session_logs
 
 
 class RichLiveDownloadDashboard:
@@ -321,8 +321,9 @@ class RichLiveDownloadDashboard:
             try:
                 self._poll_bg_keys()
                 now = time.time()
-                if now - last_heartbeat >= 0.5:
-                    self.refresh()
+                resized = get_terminal_size_tuple() != self._last_size
+                if resized or (now - last_heartbeat >= 0.5):
+                    self.refresh(force=resized)
                     last_heartbeat = now
             except Exception:
                 pass
@@ -570,7 +571,7 @@ class RichLiveDownloadDashboard:
             return
 
         with self._lock:
-            cur_size = (self.console.width, self.console.height)
+            cur_size = get_terminal_size_tuple()
             screen = self._build_screen()
             self._in_capture = True
             try:
@@ -578,19 +579,20 @@ class RichLiveDownloadDashboard:
                     self.console.print(screen)
             finally:
                 self._in_capture = False
-            rendered_text = cap.get().rstrip("\n")
-            lines = (rendered_text.count("\n") + 1) if rendered_text else 0
+            rendered_text, lines = clamp_rendered_frame(cap.get(), cur_size[1])
+            resized = self._last_lines > 0 and cur_size != self._last_size
 
             if self._alt_screen:
-                prefix = "\033[2J\033[H" if cur_size != self._last_size else "\033[H"
-                out_buf = f"\033[?2026h{prefix}{rendered_text}\033[J\033[?2026l"
-            elif self._last_lines > 0 and cur_size != self._last_size:
-                out_buf = "\033[2J\033[H" + rendered_text
+                prefix = "\033[3J\033[2J\033[H" if (self._last_lines == 0 or resized) else "\033[H"
+                out_buf = f"\033[?2026h{prefix}{rendered_text}\033[0J\033[?2026l"
+            elif resized or (self._last_lines > 0 and lines >= cur_size[1]):
+                out_buf = f"\033[?2026h\033[3J\033[2J\033[H{rendered_text}\033[0J\033[?2026l"
             elif self._last_lines > 0:
                 up = max(0, min(self._last_lines - 1, max(0, cur_size[1] - 1)))
-                out_buf = (f"\033[{up}F\r\033[0J" if up > 0 else "\r\033[0J") + rendered_text
+                move = f"\033[{up}F\r" if up > 0 else "\r"
+                out_buf = f"\033[?2026h{move}\033[0J{rendered_text}\033[?2026l"
             else:
-                out_buf = rendered_text
+                out_buf = f"\033[?2026h{rendered_text}\033[?2026l"
 
             sys.stdout.write(out_buf)
             sys.stdout.flush()

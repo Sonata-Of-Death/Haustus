@@ -21,15 +21,24 @@ from core.constants import (
     assign_menu_hotkey,
 )
 from core.instances import config_mgr
-from ui.components import MenuItem, ask_input, interactive_confirm, interactive_select, select_menu, show_help_overlay
+from ui.components import (
+    MenuItem,
+    _clear_inline_frame,
+    _wait_key_or_resize,
+    _write_tui_frame,
+    ask_input,
+    interactive_confirm,
+    interactive_select,
+    select_menu,
+    show_help_overlay,
+)
 from ui.theme import (
     BOX_STYLES,
     clear_terminal,
     console,
     drain_input_buffer,
-    get_key,
+    get_terminal_size_tuple,
     init_windows_terminal,
-    normalize_hotkey_char,
     render_screen,
 )
 
@@ -335,14 +344,22 @@ def choose_audio_quality(
 
     bitrate_active = format_options[f_idx][0] not in ("flac", "wav")
     last_lines = 0
+    last_size = get_terminal_size_tuple()
+    use_alt = sys.stdout.isatty()
     footer_keys = "[Tab] Switch column [Up/Down] Move [Enter] Start [H/?] Help [Esc] Back"
+    selected_result: tuple[str, str] | None = None
+    confirmed_label: str | None = None
 
     try:
         drain_input_buffer()
-        sys.stdout.write("\033[?25l")
+        if use_alt:
+            sys.stdout.write("\033[?1049h\033[?25l\033[2J\033[H")
+        else:
+            sys.stdout.write("\033[?25l")
         sys.stdout.flush()
 
         while True:
+            cur_size = get_terminal_size_tuple()
             cur_fmt_id = format_options[f_idx][0]
             is_lossless = cur_fmt_id in ("flac", "wav")
 
@@ -420,19 +437,12 @@ def choose_audio_quality(
             with console.capture() as cap:
                 console.print(screen)
 
-            rendered_text = cap.get()
-            lines = rendered_text.count("\n")
+            last_lines = _write_tui_frame(cap.get(), cur_size, last_size, last_lines, alt_screen=use_alt)
+            last_size = cur_size
 
-            if last_lines > 0:
-                out_buf = f"\033[{last_lines}F\033[0J" + rendered_text
-            else:
-                out_buf = rendered_text
-
-            sys.stdout.write(out_buf)
-            sys.stdout.flush()
-            last_lines = lines
-
-            key = normalize_hotkey_char(get_key())
+            key = _wait_key_or_resize(last_size)
+            if key == "resize":
+                continue
             if key in ("tab", "left", "right", "a", "d"):
                 bitrate_active = not bitrate_active
             elif key in ("up", "k", "w"):
@@ -446,26 +456,29 @@ def choose_audio_quality(
                 else:
                     f_idx = (f_idx + 1) % len(format_options)
             elif key in ("?", "؟", "h", "H"):
-                last_lines = show_help_overlay("Audio Mode  >  Options", last_lines)
+                last_lines = show_help_overlay("Audio Mode  >  Options", last_lines, alt_screen=use_alt)
                 continue
             elif key == "enter":
-                if last_lines > 0:
-                    sys.stdout.write(f"\033[{last_lines}F\033[0J")
-                    sys.stdout.flush()
                 chosen_b = bitrate_options[b_idx][0]
                 chosen_f = format_options[f_idx][0]
-                console.print(f"[bold green][OK] Configured Audio Target:[/bold green] [bold cyan]{format_audio_quality_label(chosen_f, chosen_b)}[/bold cyan]\n")
-                return chosen_b, chosen_f
+                confirmed_label = format_audio_quality_label(chosen_f, chosen_b)
+                selected_result = (chosen_b, chosen_f)
+                break
             elif key in ("esc", "q", "Q"):
-                if last_lines > 0:
-                    sys.stdout.write(f"\033[{last_lines}F\033[0J")
-                    sys.stdout.flush()
-                if allow_cancel:
-                    return None
-                return eff_qual, eff_fmt
+                selected_result = None if allow_cancel else (eff_qual, eff_fmt)
+                break
     finally:
-        sys.stdout.write("\033[?25h")
-        sys.stdout.flush()
+        if use_alt:
+            sys.stdout.write("\033[?1049l\033[?25h")
+            sys.stdout.flush()
+        else:
+            _clear_inline_frame(last_lines, last_size[1])
+            sys.stdout.write("\033[?25h")
+            sys.stdout.flush()
+
+    if confirmed_label:
+        console.print(f"[bold green][OK] Configured Audio Target:[/bold green] [bold cyan]{confirmed_label}[/bold cyan]\n")
+    return selected_result
 
 def choose_bulk_quality(allow_cancel: bool = False) -> tuple[str, str, str, str] | None:
     options = [
@@ -496,7 +509,8 @@ def choose_bulk_quality(allow_cancel: bool = False) -> tuple[str, str, str, str]
         breadcrumb="Bulk Download  >  Quality",
         default_index=0,
         details_generator=_bulk_details,
-        footer_keys="[Up/Down] Move [Enter] Confirm [1-6] Jump [Esc] Back"
+        footer_keys="[Up/Down] Move [Enter] Confirm [1-6] Jump [Esc] Back",
+        fullscreen=True,
     )
 
     if chosen in ("cancel", "back", "0") or not chosen:
@@ -713,7 +727,8 @@ def choose_single_video_quality(
         breadcrumb="Single Video  >  Quality",
         default_index=0,
         details_generator=_selection_details,
-        footer_keys="[Up/Down] Move [Enter] Confirm [1-8] Jump [Esc] Back"
+        footer_keys="[Up/Down] Move [Enter] Confirm [1-8] Jump [Esc] Back",
+        fullscreen=True,
     )
 
     if chosen_val == "cancel" or not chosen_val:
@@ -1159,6 +1174,7 @@ def run_preflight_screen(
             default_index=def_idx,
             details_generator=_preflight_details,
             footer_keys=footer_keys,
+            fullscreen=True,
         )
 
         if choice in ("cancel", "0", None):

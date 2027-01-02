@@ -16,14 +16,22 @@ from features.settings_menu.behavior import (
 from features.settings_menu.cookies import manage_cookies_menu
 from features.settings_menu.quality import manage_quality_menu
 from features.settings_menu.storage import manage_folders_menu, manage_links_files_menu
-from ui.components import interactive_confirm, pause_prompt, select_platform_grid
+from ui.components import (
+    _clear_inline_frame,
+    _wait_key_or_resize,
+    _write_tui_frame,
+    interactive_confirm,
+    pause_prompt,
+    select_platform_grid,
+    show_help_overlay,
+)
 from ui.quality import format_audio_quality_label
 from ui.theme import (
     BOX_STYLES,
     PLATFORMS_REGISTRY,
     clear_terminal,
     console,
-    get_key,
+    get_terminal_size_tuple,
     init_windows_terminal,
     render_screen,
 )
@@ -173,19 +181,6 @@ def _render_actions_panel(cur_act: int) -> Panel:
     return Panel(act_box, title="ACTIONS", title_align="left", box=BOX_STYLES["focus"], border_style=A7_SIGNAL)
 
 
-def _show_settings_help() -> None:
-    help_grid = Table.grid(expand=True, padding=(0, 2))
-    help_grid.add_column(style="bold cyan", width=18)
-    help_grid.add_column(style="white")
-    help_grid.add_row("[Arrows] / [WASD]", "Navigate between settings actions")
-    help_grid.add_row("[Enter] / [Space]", "Open selected configuration submenu")
-    help_grid.add_row("[1-9] / [0]", "Jump directly to numbered action")
-    help_grid.add_row("[Esc] / [Q]", "Return to Main Menu")
-    help_grid.add_row("[?]", "Show this help screen")
-    console.print(Panel(help_grid, title="SETTINGS SHORTCUTS", box=BOX_STYLES["focus"], border_style=A7_SIGNAL))
-    pause_prompt("Press [Enter] or [Esc] to resume...")
-
-
 def _dispatch_settings_action(cfg: ConfigManager, selected_key: str) -> None:
     if selected_key == "1":
         manage_cookies_menu(cfg)
@@ -221,13 +216,19 @@ def manage_configuration_menu(cfg: ConfigManager) -> None:
 
     cur_act = 0
     last_lines = 0
+    last_size = get_terminal_size_tuple()
+    use_alt = sys.stdout.isatty()
     footer_keys = "[Arrows/WASD] Move  [Enter] Select  [1-9/0] Jump  [?] Help  [Esc] Back"
 
     try:
-        sys.stdout.write("\033[?25l")
+        if use_alt:
+            sys.stdout.write("\033[?1049h\033[?25l\033[2J\033[H")
+        else:
+            sys.stdout.write("\033[?25l")
         sys.stdout.flush()
 
         while True:
+            cur_size = get_terminal_size_tuple()
             body_grid = Table.grid(expand=True)
             body_grid.add_column(ratio=1)
             body_grid.add_row(render_current_settings_panel(cfg, print_to_console=False))
@@ -236,15 +237,12 @@ def manage_configuration_menu(cfg: ConfigManager) -> None:
             screen = render_screen("Settings", body_grid, footer_keys)
             with console.capture() as cap:
                 console.print(screen)
-            rendered_text = cap.get()
-            lines = rendered_text.count("\n")
+            last_lines = _write_tui_frame(cap.get(), cur_size, last_size, last_lines, alt_screen=use_alt)
+            last_size = cur_size
 
-            out_buf = f"\033[{last_lines}F\033[0J" + rendered_text if last_lines > 0 else rendered_text
-            sys.stdout.write(out_buf)
-            sys.stdout.flush()
-            last_lines = lines
-
-            key = get_key()
+            key = _wait_key_or_resize(last_size)
+            if key == "resize":
+                continue
             if key in ("right", "d", "l", "tab"):
                 cur_act = (cur_act + 1) % len(_SETTINGS_ACTIONS)
             elif key in ("left", "a", "h"):
@@ -254,16 +252,9 @@ def manage_configuration_menu(cfg: ConfigManager) -> None:
             elif key in ("up", "w", "k"):
                 cur_act = cur_act - 5 if cur_act >= 5 else cur_act + 5
             elif key in ("esc", "q", "Q"):
-                if last_lines > 0:
-                    sys.stdout.write(f"\033[{last_lines}F\033[0J")
-                    sys.stdout.flush()
                 break
-            elif key == "?":
-                if last_lines > 0:
-                    sys.stdout.write(f"\033[{last_lines}F\033[0J")
-                    sys.stdout.flush()
-                last_lines = 0
-                _show_settings_help()
+            elif key in ("?", "؟"):
+                last_lines = show_help_overlay("Settings", last_lines, alt_screen=use_alt)
                 continue
             else:
                 selected_key = None
@@ -278,16 +269,28 @@ def manage_configuration_menu(cfg: ConfigManager) -> None:
 
                 if selected_key is None:
                     continue
-                if last_lines > 0:
-                    sys.stdout.write(f"\033[{last_lines}F\033[0J")
-                    sys.stdout.flush()
-                last_lines = 0
-
                 if selected_key in ("0", "back"):
                     break
+                if use_alt:
+                    sys.stdout.write("\033[?1049l\033[?25h")
+                    sys.stdout.flush()
+                else:
+                    _clear_inline_frame(last_lines, last_size[1])
+                    sys.stdout.write("\033[?25h")
+                    sys.stdout.flush()
                 _dispatch_settings_action(cfg, selected_key)
                 clear_terminal()
                 last_lines = 0
+                if use_alt:
+                    sys.stdout.write("\033[?1049h\033[?25l\033[2J\033[H")
+                else:
+                    sys.stdout.write("\033[?25l")
+                sys.stdout.flush()
     finally:
-        sys.stdout.write("\033[?25h")
-        sys.stdout.flush()
+        if use_alt:
+            sys.stdout.write("\033[?1049l\033[?25h")
+            sys.stdout.flush()
+        else:
+            _clear_inline_frame(last_lines, last_size[1])
+            sys.stdout.write("\033[?25h")
+            sys.stdout.flush()

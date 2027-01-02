@@ -296,6 +296,68 @@ def init_windows_terminal():
         except Exception:
             pass
 
+def get_terminal_size_tuple() -> tuple[int, int]:
+    """Return current terminal (columns, rows), clamped to safe minimums."""
+    try:
+        sz = os.get_terminal_size()
+        cols, rows = sz.columns, sz.lines
+    except (OSError, ValueError):
+        cols, rows = console.width, console.height
+    return (max(20, int(cols)), max(8, int(rows)))
+
+
+def clamp_rendered_frame(rendered_text: str, max_height: int) -> tuple[str, int]:
+    """Trim a rendered ANSI frame to at most max_height lines without trailing newline."""
+    stripped = rendered_text.rstrip("\r\n")
+    if not stripped:
+        return "", 0
+    lines = stripped.splitlines()
+    cap = max(1, int(max_height))
+    if len(lines) > cap:
+        lines = lines[:cap]
+        return "\n".join(lines) + "\033[0m", len(lines)
+    return "\n".join(lines), len(lines)
+
+
+def wait_for_key_or_resize(last_size: tuple[int, int], poll_interval: float = 0.05) -> bool:
+    """Wait until a keypress is ready (True) or terminal size changes (False)."""
+    if not sys.stdin.isatty():
+        return True
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+            import time
+
+            while True:
+                if msvcrt.kbhit():
+                    return True
+                if get_terminal_size_tuple() != last_size:
+                    time.sleep(0.04)
+                    return False
+                time.sleep(poll_interval)
+        else:
+            import select
+            import termios
+            import time
+            import tty
+
+            fd = sys.stdin.fileno()
+            old_settings = termios.tcgetattr(fd)
+            try:
+                tty.setcbreak(fd)
+                while True:
+                    ready, _, _ = select.select([sys.stdin], [], [], poll_interval)
+                    if ready:
+                        return True
+                    if get_terminal_size_tuple() != last_size:
+                        time.sleep(0.04)
+                        return False
+            finally:
+                termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+    except Exception:
+        return True
+
+
 def clear_terminal():
     """Clear terminal screen and scrollback buffer."""
     if sys.stdout.isatty():

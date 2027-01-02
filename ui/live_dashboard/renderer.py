@@ -33,6 +33,8 @@ def compute_layout_budget(height: int) -> tuple[int, int]:
         log_rows = 4
         queue_rows = min(6, max(4, usable - log_rows - 2))
     else:
+        if height < 22:
+            return 2, 1
         log_rows = 2 if height <= 22 else 3
         queue_rows = 4
     return queue_rows, log_rows
@@ -113,7 +115,7 @@ def build_batch_panel(dash: Any, w: int, b_box: Any) -> Panel:
 
 def build_active_slots_panel(dash: Any, w: int, h: int, b_box: Any) -> Panel:
     """Render up to 4 concurrent worker progress cards in parallel mode."""
-    max_cards = 4 if h >= 26 else 3
+    max_cards = max(1, min(4, (h - 14) // 2))
     slots = [dash._slots[k] for k in sorted(dash._slots.keys())][:max_cards]
     active_cnt = sum(1 for s in dash._slots.values() if s.active)
     total_spd = sum(s.speed_bytes for s in dash._slots.values() if s.active)

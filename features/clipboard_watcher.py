@@ -338,7 +338,7 @@ def run_clipboard_watcher() -> None:
             _build_watcher_screen(queue, cursor_idx, paused, status_line),
             console=console,
             refresh_per_second=6,
-            screen=False,
+            screen=True,
         ) as live:
             while True:
                 now = time.monotonic()
