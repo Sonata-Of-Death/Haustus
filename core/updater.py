@@ -44,7 +44,7 @@ def get_current_version() -> str:
         return importlib.metadata.version("haustus")
     except Exception:
         logger.debug("Suppressed error reading installed version", exc_info=True)
-        return "1.4.1"
+        return "1.4.2"
 
 
 def _parse_version(v: str) -> tuple[int, ...]:

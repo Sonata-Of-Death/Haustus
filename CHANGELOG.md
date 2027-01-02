@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.2] - 2027-01-02
+
+### Fixed
+- **Instagram duplicate cookie lookup (`core/cookie_store/netscape.py`, `platforms/instagram.py`, `platforms/instagram_stories.py`):** Added duplicate-safe `get_cookie_value()` with domain preference so Instagram Reposts, Saved Posts, and Stories no longer raise `CookieConflictError` when a cookie jar contains multiple entries for `ds_user_id` or `csrftoken`.
+- **TUI duplication on terminal resize (`ui/theme.py`, `ui/components.py`, `ui/quality.py`, `features/local_media.py`, `features/clipboard_watcher.py`, `features/settings_menu/overview.py`, `ui/live_dashboard/`):** Moved interactive menus, Settings, quality selectors, Clipboard Watcher, and log viewers to the Alternate Screen Buffer with synchronized ANSI redraws, live resize polling, height clamping, adaptive grids, and viewport scrolling for short terminals.
+- **Chapter splitting output path (`features/download_pipeline/worker.py`, `features/download_pipeline/runner.py`, `platforms/youtube.py`):** Configured yt-dlp `paths["home"]` and `paths["chapter"]` so `--split-chapters` writes chapter files into the selected download directory instead of the current working directory.
+- **Lossless audio header label (`features/download_pipeline/runner.py`):** Used `format_audio_quality_label()` so WAV and FLAC runs display `(Lossless)` instead of a bitrate suffix.
+
 ## [1.4.1] - 2026-12-30
 
 ### Fixed

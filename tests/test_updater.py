@@ -254,4 +254,4 @@ class TestPyPIUpdateNotifier(unittest.TestCase):
         self.assertEqual(_format_worldline("v1.2.3"), "1.2.3")
 
         with mock.patch("core.constants.importlib.metadata.version", side_effect=Exception("not installed")):
-            self.assertEqual(_resolve_worldline(), "1.4.1")
+            self.assertEqual(_resolve_worldline(), "1.4.2")

@@ -42,7 +42,7 @@ def _resolve_worldline() -> str:
             ver = importlib.metadata.version("haustus")
         except Exception:
             pass
-    return _format_worldline(ver or "1.4.1")
+    return _format_worldline(ver or "1.4.2")
 
 
 # Terminal palette and UI theme tokens.
