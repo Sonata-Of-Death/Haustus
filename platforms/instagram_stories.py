@@ -45,6 +45,7 @@ from core.constants import (
     assign_menu_hotkey,
 )
 from core.cookies import (
+    get_cookie_value,
     get_effective_instagram_cookie_file,
     load_cookie_jar,
     prepare_cookies,
@@ -327,7 +328,7 @@ def _ig_api_headers(session: requests.Session) -> dict[str, str]:
         "X-Requested-With": "XMLHttpRequest",
         "Referer": "https://www.instagram.com/",
     }
-    csrf = session.cookies.get("csrftoken")
+    csrf = get_cookie_value(session.cookies, "csrftoken", "instagram.com")
     if csrf:
         headers["X-CSRFToken"] = csrf
     return headers

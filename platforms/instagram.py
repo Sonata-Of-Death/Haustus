@@ -24,7 +24,12 @@ from core.archive import (
     sanitize_filename,
     tag_audio_metadata,
 )
-from core.cookies import get_effective_instagram_cookie_file, load_cookie_jar, prepare_cookies
+from core.cookies import (
+    get_cookie_value,
+    get_effective_instagram_cookie_file,
+    load_cookie_jar,
+    prepare_cookies,
+)
 from core.naming import resolve_handler_outtmpl
 from core.ytdl_format import (
     apply_resilient_ytdl_defaults,
@@ -423,6 +428,9 @@ def fetch_instagram_saved_posts_urls(session: requests.Session) -> list[str]:
         "X-IG-App-ID": "936619743392459",
         "Referer": "https://www.instagram.com/",
     }
+    csrf_token = get_cookie_value(session.cookies, "csrftoken", "instagram.com")
+    if csrf_token:
+        headers["X-CSRFToken"] = csrf_token
 
     saved_urls = []
     seen_codes = set()
@@ -615,11 +623,11 @@ def fetch_instagram_reposted_posts_urls(session: requests.Session) -> list[str]:
         "X-Requested-With": "XMLHttpRequest",
         "Referer": "https://www.instagram.com/",
     }
-    csrf_token = session.cookies.get("csrftoken")
+    csrf_token = get_cookie_value(session.cookies, "csrftoken", "instagram.com")
     if csrf_token:
         headers["X-CSRFToken"] = csrf_token
 
-    user_id = session.cookies.get("ds_user_id")
+    user_id = get_cookie_value(session.cookies, "ds_user_id", "instagram.com")
     if not user_id:
         try:
             acc_resp = session.get("https://www.instagram.com/api/v1/accounts/current_user/", headers=headers, timeout=12)

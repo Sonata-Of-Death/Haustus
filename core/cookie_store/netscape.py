@@ -3,6 +3,7 @@ import http.cookiejar
 import io
 import os
 import tempfile
+from typing import Any
 
 from core.config import ConfigManager
 from core.constants import PLATFORMS_REGISTRY
@@ -84,6 +85,50 @@ def write_temp_cookie_file(content: str, suffix: str) -> str:
     with tempfile.NamedTemporaryFile("w", delete=False, suffix=suffix, encoding="utf-8") as tf:
         tf.write(content)
         return tf.name
+
+
+def get_cookie_value(
+    cookies: Any,
+    name: str,
+    domain_suffix: str | None = None,
+) -> str | None:
+    """Safely read a cookie value without raising CookieConflictError on duplicates.
+
+    Works with RequestsCookieJar, MozillaCookieJar, or plain dict stubs.
+    When multiple cookies share the same name across domains/paths, prefers
+    non-empty values matching domain_suffix and shorter paths (e.g. '/').
+    """
+    if cookies is None:
+        return None
+    if isinstance(cookies, dict):
+        val = cookies.get(name)
+        return str(val) if val else None
+
+    suffix = domain_suffix.lstrip(".").lower() if domain_suffix else None
+    matches: list[tuple[int, int, str]] = []
+    try:
+        for c in cookies:
+            if getattr(c, "name", None) != name:
+                continue
+            val = getattr(c, "value", None)
+            if not val:
+                continue
+            dom = str(getattr(c, "domain", "") or "").lstrip(".").lower()
+            path = str(getattr(c, "path", "") or "/")
+            domain_rank = 0
+            if suffix:
+                if dom == suffix or dom.endswith("." + suffix):
+                    domain_rank = 0
+                else:
+                    domain_rank = 1
+            matches.append((domain_rank, len(path), str(val)))
+    except TypeError:
+        return None
+
+    if not matches:
+        return None
+    matches.sort(key=lambda item: (item[0], item[1]))
+    return matches[0][2]
 
 
 def load_cookie_jar(cookie_file: str) -> http.cookiejar.MozillaCookieJar | None:

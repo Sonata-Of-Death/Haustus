@@ -3,6 +3,7 @@ from core.cookie_store.health import SessionHealthResult, check_all_sessions_hea
 from core.cookie_store.identity import detect_account_username
 from core.cookie_store.netscape import (
     clean_dummy_cookie_profiles,
+    get_cookie_value,
     load_cookie_jar,
     sanitize_netscape_cookie_file,
     sanitize_netscape_cookie_text,
@@ -58,6 +59,7 @@ __all__ = [
     "check_all_sessions_health",
     "clean_dummy_cookie_profiles",
     "detect_account_username",
+    "get_cookie_value",
     "get_effective_facebook_cookie_file",
     "get_effective_instagram_cookie_file",
     "get_effective_pinterest_cookie_file",
